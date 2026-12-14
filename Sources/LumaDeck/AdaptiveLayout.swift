@@ -1,3 +1,4 @@
+import LumaLanguage
 import SwiftUI
 import DeckCore
 
@@ -7,27 +8,31 @@ struct AlignmentEditor: View {
     var body: some View {
         Surface {
             HStack {
-                Label("Привязка дисплеев", systemImage: "rectangle.split.2x1").font(.headline)
+                Label(L10n.text("Привязка дисплеев", "Display Alignment"), systemImage: "rectangle.split.2x1").font(
+                    .headline)
                 Spacer()
-                Toggle("Защита", isOn: deck.flag(\.adaptive)).toggleStyle(.switch).disabled(
-                    deck.preferences.protection != nil
-                )
-                .onChange(of: deck.preferences.adaptive) { _, _ in deck.queueProtection() }
+                Toggle(L10n.text("Защита", "Keep displays aligned"), isOn: deck.flag(\.adaptive)).toggleStyle(.switch)
+                    .disabled(
+                        deck.preferences.protection != nil
+                    )
+                    .onChange(of: deck.preferences.adaptive) { _, _ in deck.queueProtection() }
             }
             if deck.preferences.protection != nil {
                 Text(
-                    "Сейчас действует закреплённый профиль. Снимите закрепление в «Автоматизации», чтобы защищать относительные позиции."
+                    L10n.text(
+                        "Сейчас действует закреплённый профиль. Снимите закрепление в «Автоматизации», чтобы защищать относительные позиции.",
+                        "A pinned profile is controlling the layout. Unpin it in Automation to use alignment rules.")
                 ).foregroundStyle(.secondary)
             }
             Picker(
-                "Основной дисплей",
+                L10n.text("Основной дисплей", "Main Display"),
                 selection: Binding(get: { deck.preferences.primary ?? "" }, set: { deck.preferences.primary = $0 })
             ) {
-                Text("Оставить текущий").tag("")
+                Text(L10n.text("Оставить текущий", "Keep Current")).tag("")
                 ForEach(deck.available) { s in Text(s.name).tag(s.key) }
                 if let key = deck.preferences.primary, !key.isEmpty, !deck.available.contains(where: { $0.key == key })
                 {
-                    Text("Сейчас отключён").tag(key)
+                    Text(L10n.text("Сейчас отключён", "Currently Disconnected")).tag(key)
                 }
             }
             ForEach(deck.preferences.alignment ?? []) { r in
@@ -43,38 +48,38 @@ struct AlignmentEditor: View {
                             })
                     ).labelsHidden()
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(label(r.target) + " · " + r.side.rawValue.lowercased() + " от " + label(r.base))
+                        Text(label(r.target) + " · " + r.side.relativeTitle + " " + label(r.base))
                         Text(
-                            r.orientation.rawValue + " · " + String(Int(r.edge * 100)) + "% / "
+                            r.orientation.title + " · " + String(Int(r.edge * 100)) + "% / "
                                 + String(Int(r.anchor * 100)) + "%"
                         ).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("Изменить") { rule = r }
+                    Button(L10n.text("Изменить", "Edit")) { rule = r }
                     Button {
                         deck.preferences.alignment?.removeAll { $0.id == r.id }
                     } label: {
                         Image(systemName: "trash")
-                    }.help("Удалить правило")
+                    }.help(L10n.text("Удалить правило", "Delete Rule"))
                 }
             }
             if deck.available.count > 1 {
-                DisclosureGroup("Положение относительно другого экрана") {
+                DisclosureGroup(L10n.text("Положение относительно другого экрана", "Align Two Displays")) {
                     VStack(alignment: .leading, spacing: 12) {
-                        Picker("Расположить", selection: $rule.target) {
+                        Picker(L10n.text("Расположить", "Move"), selection: $rule.target) {
                             ForEach(deck.available) { s in Text(s.name).tag(s.key) }
                         }
-                        Picker("Сторона", selection: $rule.side) {
-                            ForEach(Placement.Side.allCases, id: \.self) { s in Text(s.rawValue).tag(s) }
+                        Picker(L10n.text("Сторона", "Position"), selection: $rule.side) {
+                            ForEach(Placement.Side.allCases, id: \.self) { s in Text(s.title).tag(s) }
                         }.pickerStyle(.segmented)
-                        Picker("Относительно", selection: $rule.base) {
+                        Picker(L10n.text("Относительно", "Relative to"), selection: $rule.base) {
                             ForEach(deck.available) { s in Text(s.name).tag(s.key) }
                         }
-                        Picker("Ориентация", selection: $rule.orientation) {
-                            ForEach(Placement.Orientation.allCases, id: \.self) { s in Text(s.rawValue).tag(s) }
+                        Picker(L10n.text("Ориентация", "Orientation"), selection: $rule.orientation) {
+                            ForEach(Placement.Orientation.allCases, id: \.self) { s in Text(s.title).tag(s) }
                         }.pickerStyle(.segmented)
-                        anchor("Положение на дисплее", $rule.edge)
-                        anchor("На опорном дисплее", $rule.anchor)
+                        anchor(L10n.text("Положение на дисплее", "Anchor on This Display"), $rule.edge)
+                        anchor(L10n.text("На опорном дисплее", "Anchor on Reference Display"), $rule.anchor)
                         if let target = deck.available.first(where: { $0.key == rule.target }),
                             let base = deck.available.first(where: { $0.key == rule.base }), rule.base != rule.target
                         {
@@ -82,11 +87,11 @@ struct AlignmentEditor: View {
                                 height: 128)
                         }
                         HStack {
-                            Button("По центру") {
+                            Button(L10n.text("По центру", "Center")) {
                                 rule.edge = 0.5; rule.anchor = 0.5
                             }
                             Spacer()
-                            Button("Запомнить привязку") {
+                            Button(L10n.text("Запомнить привязку", "Save Alignment")) {
                                 var items = deck.preferences.alignment ?? []
                                 items.removeAll {
                                     $0.id == rule.id || ($0.target == rule.target && $0.orientation == rule.orientation)
@@ -102,10 +107,14 @@ struct AlignmentEditor: View {
                 }
                 HStack {
                     Text(
-                        "После смены масштаба точки на соседних краях останутся напротив друг друга. Для сохранения новой раскладки требуется подтверждение."
+                        L10n.text(
+                            "После смены масштаба точки на соседних краях останутся напротив друг друга. Для сохранения новой раскладки требуется подтверждение.",
+                            "When you change the scale, the selected points on the two edges stay aligned. You’ll be asked to confirm the new layout."
+                        )
                     ).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Spacer()
-                    Button("Применить правила") { deck.applyAdaptive(automatic: false) }.glassAction(prominent: true)
+                    Button(L10n.text("Применить правила", "Apply Rules")) { deck.applyAdaptive(automatic: false) }
+                        .glassAction(prominent: true)
                 }
             }
         }.onAppear { reset() }.onChange(of: deck.available.map(\.key)) { _, _ in reset() }
@@ -114,7 +123,9 @@ struct AlignmentEditor: View {
         HStack {
             Text(title).frame(width: 174, alignment: .leading)
             Slider(value: value, in: 0...1, step: 0.01).accessibilityLabel(title)
-            Text("\(Int((value.wrappedValue*100).rounded())) %").monospacedDigit().frame(width: 46)
+            Text(
+                L10n.text("\(Int((value.wrappedValue*100).rounded())) %", "\(Int((value.wrappedValue*100).rounded()))%")
+            ).monospacedDigit().frame(width: 46)
         }
     }
     private func reset() {
@@ -122,7 +133,7 @@ struct AlignmentEditor: View {
             target: deck.available.dropFirst().first?.key ?? "", base: deck.available.first?.key ?? "", side: .leading)
     }
     private func label(_ key: String) -> String {
-        deck.screens.first(where: { $0.key == key })?.name ?? "Отключённый экран"
+        deck.screens.first(where: { $0.key == key })?.name ?? L10n.text("Отключённый экран", "Disconnected Display")
     }
 }
 private struct AnchorPreview: View {

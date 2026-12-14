@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#081116">
+  <meta name="description" content="Adjust brightness, change resolution, and switch between display setups from your Mac’s menu bar. Free and open source for Macs with Apple silicon.">
+  <meta property="og:title" content="LumaDeck — Display controls for Mac">
+  <meta property="og:description" content="Control every monitor, TV, and built-in display from your Mac’s menu bar. Free and open source.">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:url" content="https://arirgas.github.io/LumaDeck/en/">
+  <meta property="og:image" content="https://arirgas.github.io/LumaDeck/assets/icon-512.png">
+  <link rel="canonical" href="https://arirgas.github.io/LumaDeck/en/">
+  <link rel="alternate" hreflang="ru" href="https://arirgas.github.io/LumaDeck/">
+  <link rel="alternate" hreflang="en" href="https://arirgas.github.io/LumaDeck/en/">
+  <link rel="alternate" hreflang="x-default" href="https://arirgas.github.io/LumaDeck/en/">
+  <title>LumaDeck — Display controls for Mac</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="../assets/icon-32.png">
+  <link rel="apple-touch-icon" href="../assets/icon-512.png">
+  <link rel="stylesheet" href="../style.css">
+  <script defer src="../demo.js"></script>
+</head>
+<body>
+  <svg aria-hidden="true" class="icons" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="display" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2.4"/><path d="M12 17v4M7 21h10"/></symbol>
+    <symbol id="laptop" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="13" rx="1.8"/><path d="M1 19.5h22"/></symbol>
+    <symbol id="arr" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
+    <symbol id="github" viewBox="0 0 24 24"><path stroke="none" fill="currentColor" d="M12 .7a11.5 11.5 0 0 0-3.63 22.41c.58.1.79-.25.79-.56v-2.13c-3.21.7-3.89-1.36-3.89-1.36-.52-1.34-1.28-1.69-1.28-1.69-1.05-.72.08-.71.08-.71 1.16.08 1.77 1.19 1.77 1.19 1.05 1.77 2.74 1.26 3.37.96.11-.74.41-1.26.74-1.55-2.55-.29-5.24-1.28-5.24-5.7 0-1.26.45-2.29 1.19-3.08-.12-.29-.52-1.45.12-3.04 0 0 .97-.32 3.18 1.18a11.18 11.18 0 0 1 5.79 0c2.21-1.5 3.18-1.18 3.18-1.18.64 1.59.24 2.75.12 3.04.74.79 1.19 1.82 1.19 3.08 0 4.43-2.69 5.4-5.26 5.69.42.36.79 1.07.79 2.17v3.13c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .7Z"/></symbol>
+    <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.6"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4.2 4.2l2.2 2.2m11.2 11.2 2.2 2.2M4.2 19.8l2.2-2.2M17.6 6.4l2.2-2.2"/></symbol>
+    <symbol id="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="chip" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><rect x="8" y="8" width="8" height="8" rx="1"/><path d="M8 1v3m4-3v3m4-3v3M8 20v3m4-3v3m4-3v3M1 8h3m-3 4h3m-3 4h3M20 8h3m-3 4h3m-3 4h3"/></symbol>
+    <symbol id="picture" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><rect x="11" y="11" width="8" height="6" rx="1.3"/><path d="m5 7 3 3m-2.5 0H8V7.5"/></symbol>
+    <symbol id="stack" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5L2 7Zm0 5 10 5 10-5M2 17l10 5 10-5"/></symbol>
+    <symbol id="scan" viewBox="0 0 24 24"><path d="M2 9V4h5m10 0h5v5M2 15v5h5m10 0h5v-5M8 14l8-5m-8 0h8v6"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M4 16a2 2 0 0 1-1-2V6a3 3 0 0 1 3-3h8a2 2 0 0 1 2 1"/></symbol>
+  </svg>
+  <a class="skip" href="#main">Skip to content</a>
+  <header id="top">
+    <nav class="wrap navigation" aria-label="Main navigation">
+      <a class="brand" href="#top"><img src="../assets/icon-128.png" alt="" width="45" height="45">LumaDeck</a>
+      <div class="sections">
+        <a href="#features">Features</a>
+        <a href="#install">Installation</a>
+        <a href="#faq">FAQ</a>
+      </div>
+      <div class="nav-tools">
+        <a class="language" lang="ru" hreflang="ru" href="../"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4" ry="9.5"/><path d="M2.5 12h19"/></svg>Русский</a>
+        <a class="repo" href="https://github.com/Arirgas/LumaDeck"><svg class="icon" aria-hidden="true"><use href="#github"/></svg>GitHub<svg class="icon external" aria-hidden="true"><use href="#arr"/></svg></a>
+      </div>
+    </nav>
+  </header>
+  <main id="main">
+    <section class="wrap hero" aria-labelledby="headline">
+      <div class="intro">
+        <a class="version" href="https://github.com/Arirgas/LumaDeck/releases/tag/v0.6.0"><i aria-hidden="true"></i> LumaDeck 0.6.0 <svg class="icon" aria-hidden="true"><use href="#arr"/></svg></a>
+        <h1 id="headline">Every display.<br><span>One menu.</span></h1>
+        <p>Adjust brightness, resolution, and refresh rate for all your monitors, TVs, and built-in displays from the Mac menu bar.</p>
+        <div class="actions">
+          <a class="primary" href="https://github.com/Arirgas/LumaDeck/releases/download/v0.6.0/LumaDeck-0.6.0-arm64.zip"><svg class="icon" aria-hidden="true"><use href="#down"/></svg>Download for Mac</a>
+          <a class="guide" href="#install">How to install <svg class="icon" aria-hidden="true"><use href="#chevron"/></svg></a>
+        </div>
+        <div class="compat"><svg class="icon" aria-hidden="true"><use href="#chip"/></svg>Apple silicon <b>·</b> macOS 14+ <b>·</b> Free</div>
+      </div>
+      <div class="stage" role="group" aria-label="Interactive preview. Changes here only affect this illustration.">
+        <div class="scene">
+          <div class="aura" aria-hidden="true"></div>
+          <div class="desk-device" aria-hidden="true">
+            <div class="stem"></div><div class="foot"></div>
+            <div class="desktop"><div id="monitor-art" class="wall"></div></div>
+          </div>
+          <div class="notebook" aria-hidden="true">
+            <div class="lid"><div id="book-art" class="wall"></div></div><div class="base"></div>
+          </div>
+          <div class="glass">
+            <div class="menu-head">
+              <svg class="icon" aria-hidden="true"><use id="screen-icon" href="#display"/></svg>
+              <select id="device" aria-label="Display to preview">
+                <option value="monitor-art">External Monitor</option>
+                <option value="book-art">MacBook Display</option>
+              </select>
+              <svg class="icon" aria-hidden="true"><use href="#chevron"/></svg>
+            </div>
+            <div class="slider-head"><label for="brightness">Brightness</label><output id="percentage" for="brightness">86%</output></div>
+            <div class="track">
+              <svg class="icon" aria-hidden="true"><use href="#sun"/></svg>
+              <input id="brightness" type="range" min="10" max="100" value="86" aria-label="Preview brightness">
+            </div>
+            <div class="mode"><span id="resolution">3840 × 2160</span><i></i><span id="rate">120 Hz</span><strong>HiDPI</strong></div>
+          </div>
+          <div class="hint" aria-hidden="true">
+            <svg viewBox="0 0 60 60" width="43" height="43"><path d="M55 50Q10 51 9 9m-6 10L9 8l10 8"/></svg>
+            <span>Try the slider</span>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section id="features" class="wrap features" aria-labelledby="features-title">
+      <div class="section-top">
+        <h2 id="features-title">Features</h2>
+        <a href="https://github.com/Arirgas/LumaDeck#readme" class="more">User guide <svg class="icon" aria-hidden="true"><use href="#arr"/></svg></a>
+      </div>
+      <div class="tiles">
+        <article>
+          <svg class="icon" aria-hidden="true"><use href="#sun"/></svg>
+          <h3>Brightness & color</h3>
+          <p>Dim a bright monitor, warm up the whites, or fine-tune gamma. Choose a different ICC profile for each display.</p>
+        </article>
+        <article>
+          <svg class="icon" aria-hidden="true"><use href="#scan"/></svg>
+          <h3>HiDPI & HDR</h3>
+          <p>Make text larger while keeping it sharp. Pick a refresh rate and turn on HDR on compatible displays.</p>
+        </article>
+        <article>
+          <svg class="icon" aria-hidden="true"><use href="#picture"/></svg>
+          <h3>Virtual displays</h3>
+          <p>Create an extra desktop, then view it in a floating window or send it to a second screen.</p>
+        </article>
+        <article>
+          <svg class="icon" aria-hidden="true"><use href="#stack"/></svg>
+          <h3>Profiles & windows</h3>
+          <p>Save your display settings and window positions. Get your workspace back when you plug in your monitor.</p>
+        </article>
+      </div>
+    </section>
+    <section id="install" class="wrap installation" aria-labelledby="install-title">
+      <div>
+        <h2 id="install-title">Installation</h2>
+        <ol>
+          <li><h3>Download LumaDeck</h3><p>You’ll need a Mac with Apple silicon running macOS Sonoma 14 or later.</p></li>
+          <li><h3>Move it to Applications</h3><p>In Finder, double-click the ZIP file, then drag LumaDeck to your Applications folder.</p></li>
+          <li><h3>Open LumaDeck</h3><p>Close the window when you’re done. Click the display icon in the menu bar for quick adjustments anytime.</p></li>
+        </ol>
+      </div>
+      <aside class="release" aria-label="Download LumaDeck">
+        <img src="../assets/icon-512.png" alt="" width="110" height="110" loading="lazy">
+        <h3>LumaDeck 0.6.0</h3>
+        <div class="metadata">macOS <b>·</b> arm64 <b>·</b> ZIP</div>
+        <a class="primary" href="https://github.com/Arirgas/LumaDeck/releases/download/v0.6.0/LumaDeck-0.6.0-arm64.zip"><svg class="icon" aria-hidden="true"><use href="#down"/></svg>Download for Mac</a>
+        <p class="notary">Signed with Developer ID · Notarized by Apple</p>
+        <details class="hash">
+          <summary>SHA-256 checksum <svg class="icon" aria-hidden="true"><use href="#chevron"/></svg></summary>
+          <code id="digest">b0b891d8f839201ce93cf7d3f80de3348e6316c5c99a9675320ef4b2badc632a</code>
+          <button type="button" id="copy-hash" hidden><svg class="icon" aria-hidden="true"><use href="#copy"/></svg><span aria-live="polite">Copy</span></button>
+        </details>
+      </aside>
+    </section>
+    <section id="faq" class="wrap questions" aria-labelledby="faq-title">
+      <h2 id="faq-title">FAQ</h2>
+      <div>
+        <details>
+          <summary>How do I change the app language?<svg class="icon" aria-hidden="true"><use href="#chevron"/></svg></summary>
+          <p>Open Settings → Language and choose English, Русский, or System Default. Quit and reopen LumaDeck. Your profiles, keyboard shortcuts, and automation rules stay in place.</p>
+        </details>
+        <details>
+          <summary>Is LumaDeck free?<svg class="icon" aria-hidden="true"><use href="#chevron"/></svg></summary>
+          <p>Yes. Every feature is included, with no account or subscription required. The source code is available on GitHub under the MIT license.</p>
+        </details>
+        <details>
+          <summary>Can I use LumaDeck offline?<svg class="icon" aria-hidden="true"><use href="#chevron"/></svg></summary>
+          <p>Yes. Offline Mode is on by default for new installations. You can still control your displays locally. To use network remotes or external integrations, turn off Offline Mode in Settings.</p>
+        </details>
+        <details>
+          <summary>Will it work with my monitor or TV?<svg class="icon" aria-hidden="true"><use href="#chevron"/></svg></summary>
+          <p>LumaDeck works with every monitor and TV that macOS recognizes as a display. It also supports your Mac’s built-in screen. Available resolutions, refresh rates, HDR, and backlight controls depend on the display and how you connect it. Some monitors require you to enable DDC/CI in their own settings.</p>
+        </details>
+        <details>
+          <summary>Which permissions does LumaDeck need?<svg class="icon" aria-hidden="true"><use href="#chevron"/></svg></summary>
+          <p>You can change resolution and refresh rate without granting Screen Recording access. Studio needs it to capture a display or window. Restoring window positions and forwarding mouse input require Accessibility access.</p>
+        </details>
+        <details>
+          <summary>What if my screen goes blank?<svg class="icon" aria-hidden="true"><use href="#chevron"/></svg></summary>
+          <p>Keep your displays connected and wait 15 seconds. If you haven’t confirmed the new resolution, refresh rate, or arrangement, LumaDeck will try to restore your previous settings.</p>
+        </details>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">
+    <div class="credits">
+      <a class="brand" href="#top"><img src="../assets/icon-128.png" alt="" width="38" height="38" loading="lazy">LumaDeck</a>
+      <span>© 2026 Arirgas</span>
+      <a href="https://github.com/Arirgas/LumaDeck/blob/main/LICENSE">MIT license</a>
+      <a href="https://github.com/Arirgas/LumaDeck/issues">Report an issue</a>
+    </div>
+    <div class="other"><span>More for Mac</span><a href="https://github.com/Arirgas/Breeze">Breeze <svg class="icon" aria-hidden="true"><use href="#arr"/></svg></a><a href="https://github.com/Arirgas/homebrew-always-120hz-for-macbook">Always 120Hz for MacBook <svg class="icon" aria-hidden="true"><use href="#arr"/></svg></a></div>
+  </footer>
+</body>
+</html>

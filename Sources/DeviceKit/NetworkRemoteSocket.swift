@@ -1,13 +1,16 @@
+import LumaLanguage
 import Foundation
 
 extension RemoteAddress {
     func socketRequest() throws -> URLRequest {
         if kind == .webOS { return try request("/") }
-        guard kind == .samsung else { throw DeviceIssue("Нужен протокол WebSocket.") }
+        guard kind == .samsung else {
+            throw DeviceIssue(L10n.text("Нужен протокол WebSocket.", "A WebSocket connection is required."))
+        }
         var params = [URLQueryItem(name: "name", value: Data("LumaDeck".utf8).base64EncodedString())]
         if !token.isEmpty {
             guard token.count <= 256, token.utf8.allSatisfy({ (48...57).contains($0) }) else {
-                throw DeviceIssue("Некорректный токен Samsung.")
+                throw DeviceIssue(L10n.text("Некорректный токен Samsung.", "The Samsung access token is invalid."))
             }
             params.append(.init(name: "token", value: token))
         }
@@ -20,7 +23,10 @@ extension RemoteAddress {
             .up: "UP", .down: "DOWN", .left: "LEFT", .right: "RIGHT", .enter: "ENTER", .play: "PLAY", .pause: "PAUSE",
             .source: "SOURCE",
         ]
-        guard let key = keys[button] else { throw DeviceIssue("Клавиша недоступна на Samsung.") }
+        guard let key = keys[button] else {
+            throw DeviceIssue(
+                L10n.text("Клавиша недоступна на Samsung.", "This button isn’t available on Samsung TVs."))
+        }
         return [
             "method": "ms.remote.control",
             "params": [
@@ -51,11 +57,16 @@ extension RemoteAddress {
             .standby: "system/turnOff", .play: "media.controls/play", .pause: "media.controls/pause",
             .hdmi1: "tv/switchInput", .hdmi2: "tv/switchInput", .hdmi3: "tv/switchInput", .hdmi4: "tv/switchInput",
         ]
-        guard let action = actions[button] else { throw DeviceIssue("Действие недоступно на LG.") }
+        guard let action = actions[button] else {
+            throw DeviceIssue(L10n.text("Действие недоступно на LG.", "This action isn’t available on LG TVs."))
+        }
         var payload: [String: Any] = [:]
         if action == "tv/switchInput" { payload["inputId"] = "HDMI_" + button.rawValue.suffix(1) }
         if button == .mute {
-            guard let muted else { throw DeviceIssue("Нет данных о состоянии звука.") }
+            guard let muted else {
+                throw DeviceIssue(
+                    L10n.text("Нет данных о состоянии звука.", "The device didn’t report its mute status."))
+            }
             payload["mute"] = muted
         }
         return ["id": button.rawValue, "type": "request", "uri": "ssap://" + action, "payload": payload]
@@ -84,22 +95,28 @@ extension NetworkRemote {
                 try await Self.write(RemoteAddress.samsungButton(button), socket)
             }
             return RemoteReply(
-                message: button == .check ? "Samsung подключён." : "Клавиша отправлена в канал Samsung.", token: token)
+                message: button == .check
+                    ? L10n.text("Samsung подключён.", "Connected to Samsung TV.")
+                    : L10n.text("Клавиша отправлена в канал Samsung.", "Button press sent to Samsung TV."), token: token
+            )
         }
         try await Self.write(target.registration(), socket)
         let connected = try await Self.awaitFrame(socket) { $0["type"] as? String == "registered" }
         let token = (connected["payload"] as? [String: Any])?["client-key"] as? String
-        guard button != .check else { return RemoteReply(message: "LG webOS подключён.", token: token) }
+        guard button != .check else {
+            return RemoteReply(message: L10n.text("LG webOS подключён.", "Connected to LG webOS."), token: token)
+        }
         var muted: Bool?
         if button == .mute {
             let state = try await Self.webCall(.check, nil, socket)
             guard let value = state["mute"] as? Bool ?? state["muteStatus"] as? Bool else {
-                throw DeviceIssue("Телевизор не сообщает состояние звука.")
+                throw DeviceIssue(
+                    L10n.text("Телевизор не сообщает состояние звука.", "The TV didn’t report its mute status."))
             }
             muted = !value
         }
         _ = try await Self.webCall(button, muted, socket)
-        return RemoteReply(message: "LG принял команду.", token: token)
+        return RemoteReply(message: L10n.text("LG принял команду.", "The LG TV accepted the command."), token: token)
     }
 
     private static func webCall(_ button: RemoteButton, _ muted: Bool?, _ socket: URLSessionWebSocketTask) async throws
@@ -110,7 +127,7 @@ extension NetworkRemote {
         guard frame["type"] as? String == "response", let payload = frame["payload"] as? [String: Any],
             payload["returnValue"] as? Bool != false
         else {
-            throw DeviceIssue("Телевизор отклонил запрос.")
+            throw DeviceIssue(L10n.text("Телевизор отклонил запрос.", "The TV rejected the request."))
         }
         return payload
     }
@@ -136,10 +153,14 @@ extension NetworkRemote {
                 || ["ms.channel.unauthorized", "ms.channel.timeOut", "ms.error"].contains(
                     packet["event"] as? String ?? "")
             {
-                throw DeviceIssue("Телевизор отклонил управление. Проверьте разрешение на экране ТВ.")
+                throw DeviceIssue(
+                    L10n.text(
+                        "Телевизор отклонил управление. Проверьте разрешение на экране ТВ.",
+                        "The TV denied remote control. Check for a permission request on your TV."))
             }
             if match(packet) { return packet }
         }
-        throw DeviceIssue("Нет ожидаемого ответа WebSocket.")
+        throw DeviceIssue(
+            L10n.text("Нет ожидаемого ответа WebSocket.", "The expected WebSocket response didn’t arrive."))
     }
 }

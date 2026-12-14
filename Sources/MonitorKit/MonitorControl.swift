@@ -1,3 +1,4 @@
+import LumaLanguage
 import CoreGraphics
 import Foundation
 import MonitorBridge
@@ -85,12 +86,19 @@ public enum MonitorControl {
         try await withDisplay(device.id) { channel in
             try device.requireCurrent()
             guard expected.contains(channel.edid.data), channel.edid.validBase else {
-                throw OverrideError("Данные монитора изменились. Считайте EDID заново.")
+                throw OverrideError(
+                    L10n.text(
+                        "Данные монитора изменились. Считайте EDID заново.",
+                        "The monitor data has changed. Read the EDID again."))
             }
             if let data { try EDIDEditor.validate(data, original: channel.edid.data) }
             let result = LDMVirtualEDID(channel.pointer, data as CFData?)
             guard result == 0 else {
-                throw OverrideError(String(format: "Драйвер отклонил подмену EDID (0x%08X).", result))
+                throw OverrideError(
+                    String(
+                        format: L10n.text(
+                            "Драйвер отклонил подмену EDID (0x%08X).", "The driver rejected the EDID override (0x%08X)."
+                        ), result))
             }
         }
     }

@@ -1,3 +1,4 @@
+import LumaLanguage
 import Foundation
 
 /// One instance per period of network availability. A retired instance
@@ -31,7 +32,12 @@ public final class OutboundPolicy: @unchecked Sendable {
         try Task.checkCancellation()
         let id = UUID()
         let job = try lock.withLock {
-            guard !closed else { throw DisplayError("Автономный режим. Внешние подключения и сценарии отключены.") }
+            guard !closed else {
+                throw DisplayError(
+                    L10n.text(
+                        "Автономный режим. Внешние подключения и сценарии отключены.",
+                        "Offline mode is on. External connections and scripts are disabled."))
+            }
             let job = Task {
                 try Task.checkCancellation()
                 let result = try await operation()
@@ -47,7 +53,9 @@ public final class OutboundPolicy: @unchecked Sendable {
             try Task.checkCancellation()
             guard lock.withLock({ !closed }) else { throw CancellationError() }
             return value
-        } onCancel: { job.cancel() }
+        } onCancel: {
+            job.cancel()
+        }
     }
 
     /// The launch itself must not race a change of policy after reading the file.

@@ -1,3 +1,4 @@
+import LumaLanguage
 import SwiftUI
 
 @MainActor
@@ -29,7 +30,8 @@ struct PanelControlsView: View {
                     .font(.callout).toggleStyle(.switch).controlSize(.small)
                     .padding(9).frame(maxWidth: .infinity, alignment: .leading)
                 } label: {
-                    Label("Подсветка и дизеринг", systemImage: "light.max").font(.headline)
+                    Label(L10n.text("Подсветка и дизеринг", "Backlight & Dithering"), systemImage: "light.max").font(
+                        .headline)
                 }
             }
         }
@@ -52,7 +54,7 @@ struct PanelControlsView: View {
         let maximum = supports && (useXDR || s.boost > 1) ? controller.gainLimit(id) : 1
         let actual = min(maximum, s.boost > 1 ? s.boost : level)
         HStack {
-            Text("Общая яркость").frame(width: 113, alignment: .leading)
+            Text(L10n.text("Общая яркость", "Overall brightness")).frame(width: 113, alignment: .leading)
             Slider(
                 value: Binding(
                     get: { actual },
@@ -63,12 +65,13 @@ struct PanelControlsView: View {
                         controller.apply(next, for: id)
                     }), in: 0.01...maximum, step: 0.01
             )
-            .accessibilityLabel("Подсветка, затемнение и усиление")
-            Text("\(Int((actual * 100).rounded())) %").monospacedDigit().frame(width: 60, alignment: .trailing)
+            .accessibilityLabel(L10n.text("Подсветка, затемнение и усиление", "Backlight, dimming, and boost"))
+            Text(L10n.text("\(Int((actual * 100).rounded())) %", "\(Int((actual * 100).rounded()))%")).monospacedDigit()
+                .frame(width: 60, alignment: .trailing)
         }
         if supports {
             Toggle(
-                "Продлить шкалу этого экрана за счёт XDR",
+                L10n.text("Продлить шкалу этого экрана за счёт XDR", "Extend the brightness range with XDR"),
                 isOn: Binding(
                     get: { useXDR || s.boost > 1 },
                     set: { enabled in
@@ -82,24 +85,33 @@ struct PanelControlsView: View {
         }
         if controller.hasHardware(id) {
             Toggle(
-                "Ограничить снижение подсветки для уменьшения ШИМ",
+                L10n.text(
+                    "Ограничить снижение подсветки для уменьшения ШИМ",
+                    "Set a minimum backlight level to reduce PWM flicker"),
                 isOn: Binding(
                     get: { floor > 0 }, set: { controller.setMinimumBrightness($0 ? minimum : 0, for: id) }))
             if floor > 0 {
                 HStack {
-                    Text("Мин. подсветка").frame(width: 113, alignment: .leading)
+                    Text(L10n.text("Мин. подсветка", "Min. backlight")).frame(width: 113, alignment: .leading)
                     Slider(value: $minimum, in: 0.05...1, step: 0.01) { editing in
                         if !editing { controller.setMinimumBrightness(minimum, for: id) }
-                    }.accessibilityLabel("Минимум аппаратной яркости")
-                    Text("\(Int((minimum * 100).rounded())) %").monospacedDigit().frame(width: 60, alignment: .trailing)
+                    }.accessibilityLabel(L10n.text("Минимум аппаратной яркости", "Minimum hardware brightness"))
+                    Text(L10n.text("\(Int((minimum * 100).rounded())) %", "\(Int((minimum * 100).rounded()))%"))
+                        .monospacedDigit().frame(width: 60, alignment: .trailing)
                 }
                 let split = CombinedBrightness(level: level, minimum: floor, extra: s.dimming)
                 Text(
-                    "Подсветка \(Int((split.hardware * 100).rounded())) % · затемнение \(Int((split.opacity * 100).rounded())) %"
+                    L10n.text(
+                        "Подсветка \(Int((split.hardware * 100).rounded())) % · затемнение \(Int((split.opacity * 100).rounded())) %",
+                        "Backlight \(Int((split.hardware * 100).rounded()))% · Dimming \(Int((split.opacity * 100).rounded()))%"
+                    )
                 )
                 .monospacedDigit()
                 Text(
-                    "Ниже порога LumaDeck затемняет изображение программно. Регулировка в нитах приостановлена. macOS и монитор могут менять подсветку независимо. Порог зависит от панели и не гарантирует устранения мерцания."
+                    L10n.text(
+                        "Ниже порога LumaDeck затемняет изображение программно. Регулировка в нитах приостановлена. macOS и монитор могут менять подсветку независимо. Порог зависит от панели и не гарантирует устранения мерцания.",
+                        "Below this level, LumaDeck dims the image using software and pauses adjustments in nits. macOS and the display can still change the backlight. The best setting varies by panel and may not eliminate flicker."
+                    )
                 )
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
@@ -110,50 +122,66 @@ struct PanelControlsView: View {
         if let value = panel.dithering {
             Divider()
             Toggle(
-                "Временной дизеринг графического процессора",
+                L10n.text("Временной дизеринг графического процессора", "GPU temporal dithering"),
                 isOn: Binding(
                     get: { value },
                     set: { flag in
                         controls.setDither(flag, for: id); read()
                     }))
             Text(
-                "При отключении могут появиться полосы на градиентах. Собственный дизеринг панели не меняется. При выходе возвращается исходный выбор драйвера."
+                L10n.text(
+                    "При отключении могут появиться полосы на градиентах. Собственный дизеринг панели не меняется. При выходе возвращается исходный выбор драйвера.",
+                    "Turning this off may cause banding in gradients. The panel’s own dithering stays the same. LumaDeck restores the original driver setting when you quit."
+                )
             )
             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             LinearGradient(colors: [.black, .white], startPoint: .leading, endPoint: .trailing)
                 .frame(height: 22).clipShape(RoundedRectangle(cornerRadius: 5))
-                .accessibilityLabel("Градиент для проверки полос")
+                .accessibilityLabel(L10n.text("Градиент для проверки полос", "Gradient for checking color banding"))
         }
         if let reported = panel.level, let cap = panel.cap {
             Divider()
             HStack {
-                Text("По данным драйвера · \(Int(reported.rounded())) нит · лимит \(Int(cap.rounded())) нит")
-                    .monospacedDigit().foregroundStyle(.secondary)
+                Text(
+                    L10n.text(
+                        "По данным драйвера · \(PanelMeter.brightnessLabel(reported)) · лимит \(PanelMeter.brightnessLabel(cap))",
+                        "Driver reading · \(PanelMeter.brightnessLabel(reported)) · Limit \(PanelMeter.brightnessLabel(cap))"
+                    )
+                )
+                .monospacedDigit().foregroundStyle(.secondary)
                 Spacer()
-                Button("Обновить") { read() }
+                Button(L10n.text("Обновить", "Refresh")) { read() }
             }
             if let range, controller.settings(id).boost <= 1, floor == 0, controller.live.members[id] == nil {
                 let initial = min(range.upperBound, max(range.lowerBound, direct ?? reported))
                 HStack {
-                    Text("Прямое XDR")
+                    Text(L10n.text("Прямое XDR", "Direct XDR"))
                     Slider(value: Binding(get: { initial }, set: { direct = $0 }), in: range, step: 1)
-                    Text("\(Int(initial.rounded())) нит").monospacedDigit()
-                    Button("Применить") {
+                        .accessibilityLabel(L10n.text("Яркость прямого XDR", "Direct XDR brightness"))
+                        .accessibilityValue(PanelMeter.brightnessLabel(initial))
+                    Text(PanelMeter.brightnessLabel(initial)).monospacedDigit()
+                    Button(L10n.text("Применить", "Apply")) {
                         controls.setDirect(initial, for: id); direct = nil; read()
                     }
                 }
                 Text(
-                    "Экспериментальная прямая регулировка подсветки. Не меняет предел драйвера. При нагреве или внешнем изменении сеанс завершится."
+                    L10n.text(
+                        "Экспериментальная прямая регулировка подсветки. Не меняет предел драйвера. При нагреве или внешнем изменении сеанс завершится.",
+                        "This experimental control adjusts the backlight directly within the driver’s limits. The session ends if your Mac gets too warm or the brightness changes outside LumaDeck."
+                    )
                 )
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else if controller.potentialHeadroom(id) > 1 {
                 Text(
-                    "Прямой режим XDR требует доступного аппаратного запаса выше SDR, выключенной автояркости и отсутствия других методов усиления."
+                    L10n.text(
+                        "Прямой режим XDR требует доступного аппаратного запаса выше SDR, выключенной автояркости и отсутствия других методов усиления.",
+                        "Direct XDR requires hardware headroom above SDR. Turn off automatic brightness and other brightness boosts first."
+                    )
                 )
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             if controls.levels[id] != nil {
-                Button("Вернуть исходную подсветку") {
+                Button(L10n.text("Вернуть исходную подсветку", "Restore Original Backlight")) {
                     controls.restoreLevel(id); read()
                 }
             }

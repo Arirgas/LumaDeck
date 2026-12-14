@@ -11,6 +11,10 @@
   <meta property="og:locale" content="ru_RU">
   <meta property="og:url" content="https://arirgas.github.io/LumaDeck/">
   <meta property="og:image" content="https://arirgas.github.io/LumaDeck/assets/icon-512.png">
+  <link rel="canonical" href="https://arirgas.github.io/LumaDeck/">
+  <link rel="alternate" hreflang="ru" href="https://arirgas.github.io/LumaDeck/">
+  <link rel="alternate" hreflang="en" href="https://arirgas.github.io/LumaDeck/en/">
+  <link rel="alternate" hreflang="x-default" href="https://arirgas.github.io/LumaDeck/en/">
   <title>LumaDeck — управление дисплеями Mac</title>
   <link rel="icon" type="image/png" sizes="32x32" href="./assets/icon-32.png">
   <link rel="apple-touch-icon" href="./assets/icon-512.png">
@@ -41,17 +45,20 @@
         <a href="#install">Установка</a>
         <a href="#faq">Вопросы</a>
       </div>
-      <a class="repo" href="https://github.com/Arirgas/LumaDeck"><svg class="icon" aria-hidden="true"><use href="#github"/></svg>GitHub<svg class="icon external" aria-hidden="true"><use href="#arr"/></svg></a>
+      <div class="nav-tools">
+        <a class="language" lang="en" hreflang="en" href="./en/"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4" ry="9.5"/><path d="M2.5 12h19"/></svg>English</a>
+        <a class="repo" href="https://github.com/Arirgas/LumaDeck"><svg class="icon" aria-hidden="true"><use href="#github"/></svg>GitHub<svg class="icon external" aria-hidden="true"><use href="#arr"/></svg></a>
+      </div>
     </nav>
   </header>
   <main id="main">
     <section class="wrap hero" aria-labelledby="headline">
       <div class="intro">
-        <a class="version" href="https://github.com/Arirgas/LumaDeck/releases/tag/v0.5.0"><i aria-hidden="true"></i> LumaDeck 0.5.0 <svg class="icon" aria-hidden="true"><use href="#arr"/></svg></a>
+        <a class="version" href="https://github.com/Arirgas/LumaDeck/releases/tag/v0.6.0"><i aria-hidden="true"></i> LumaDeck 0.6.0 <svg class="icon" aria-hidden="true"><use href="#arr"/></svg></a>
         <h1 id="headline">Все экраны<br><span>под рукой.</span></h1>
         <p>Управляйте всеми мониторами, телевизорами и встроенным экраном из строки&nbsp;меню&nbsp;Mac.</p>
         <div class="actions">
-          <a class="primary" href="https://github.com/Arirgas/LumaDeck/releases/download/v0.5.0/LumaDeck-0.5.0-arm64.zip"><svg class="icon" aria-hidden="true"><use href="#down"/></svg>Скачать для Mac</a>
+          <a class="primary" href="https://github.com/Arirgas/LumaDeck/releases/download/v0.6.0/LumaDeck-0.6.0-arm64.zip"><svg class="icon" aria-hidden="true"><use href="#down"/></svg>Скачать для Mac</a>
           <a class="guide" href="#install">Как установить <svg class="icon" aria-hidden="true"><use href="#chevron"/></svg></a>
         </div>
         <div class="compat"><svg class="icon" aria-hidden="true"><use href="#chip"/></svg>Apple Silicon <b>·</b> macOS 14+ <b>·</b> Бесплатно</div>
@@ -92,7 +99,7 @@
     <section id="features" class="wrap features" aria-labelledby="features-title">
       <div class="section-top">
         <h2 id="features-title">Возможности</h2>
-        <a href="https://github.com/Arirgas/LumaDeck#readme" class="more">Руководство <svg class="icon" aria-hidden="true"><use href="#arr"/></svg></a>
+        <a href="https://github.com/Arirgas/LumaDeck/blob/main/README.ru.md" class="more">Руководство <svg class="icon" aria-hidden="true"><use href="#arr"/></svg></a>
       </div>
       <div class="tiles">
         <article>
@@ -128,13 +135,13 @@
       </div>
       <aside class="release" aria-label="Загрузка LumaDeck">
         <img src="./assets/icon-512.png" alt="" width="110" height="110" loading="lazy">
-        <h3>LumaDeck 0.5.0</h3>
+        <h3>LumaDeck 0.6.0</h3>
         <div class="metadata">macOS <b>·</b> arm64 <b>·</b> ZIP</div>
-        <a class="primary" href="https://github.com/Arirgas/LumaDeck/releases/download/v0.5.0/LumaDeck-0.5.0-arm64.zip"><svg class="icon" aria-hidden="true"><use href="#down"/></svg>Скачать для Mac</a>
+        <a class="primary" href="https://github.com/Arirgas/LumaDeck/releases/download/v0.6.0/LumaDeck-0.6.0-arm64.zip"><svg class="icon" aria-hidden="true"><use href="#down"/></svg>Скачать для Mac</a>
         <p class="notary">Подписано Developer ID · Проверено Apple</p>
         <details class="hash">
           <summary>Контрольная сумма SHA-256 <svg class="icon" aria-hidden="true"><use href="#chevron"/></svg></summary>
-          <code id="digest">68a094401a355a7cc35299af3b7e8d316e965460aedea9b038c02c419ea9ee78</code>
+          <code id="digest">b0b891d8f839201ce93cf7d3f80de3348e6316c5c99a9675320ef4b2badc632a</code>
           <button type="button" id="copy-hash" hidden><svg class="icon" aria-hidden="true"><use href="#copy"/></svg><span aria-live="polite">Скопировать</span></button>
         </details>
       </aside>
@@ -142,6 +149,10 @@
     <section id="faq" class="wrap questions" aria-labelledby="faq-title">
       <h2 id="faq-title">Вопросы</h2>
       <div>
+        <details>
+          <summary>Как сменить язык приложения?<svg class="icon" aria-hidden="true"><use href="#chevron"/></svg></summary>
+          <p>Откройте «Настройки» → «Язык» и выберите «Русский», English или «Как в macOS». Завершите LumaDeck и откройте снова. Профили, сочетания клавиш и правила автоматизации сохранятся.</p>
+        </details>
         <details>
           <summary>Сколько стоит LumaDeck?<svg class="icon" aria-hidden="true"><use href="#chevron"/></svg></summary>
           <p>Все функции бесплатны. Регистрация и подписка не нужны. Исходный код доступен на GitHub по лицензии MIT.</p>

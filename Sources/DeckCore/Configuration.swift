@@ -1,3 +1,4 @@
+import LumaLanguage
 import AppKit
 import DisplayBridge
 
@@ -46,11 +47,15 @@ public struct Mapping: Codable, Equatable {
     public static func validate(_ items: [Mapping], available: Set<String>) throws {
         let keys = Set(items.map(\.key))
         guard keys.count == items.count, !items.isEmpty, keys.isSubset(of: available) else {
-            throw DisplayError("Часть дисплеев недоступна или их идентификаторы совпадают.")
+            throw DisplayError(
+                L10n.text(
+                    "Часть дисплеев недоступна или их идентификаторы совпадают.",
+                    "Some displays are unavailable or have duplicate identifiers."))
         }
         let sources = Set(items.filter { $0.mirror == nil }.map(\.key))
         guard !sources.isEmpty, items.compactMap(\.mirror).allSatisfy(sources.contains) else {
-            throw DisplayError("Для повтора выберите независимый экран.")
+            throw DisplayError(
+                L10n.text("Для повтора выберите независимый экран.", "Select a display that isn’t already mirrored."))
         }
     }
 }
@@ -59,7 +64,9 @@ public enum Changes {
     private static func check(_ error: CGError) throws {
         guard error == .success else {
             throw DisplayError(
-                "macOS отклонила изменение (код \(error.rawValue)). Проверьте подключения и выйдите из полноэкранного режима."
+                L10n.text(
+                    "macOS отклонила изменение (код \(error.rawValue)). Проверьте подключения и выйдите из полноэкранного режима.",
+                    "macOS declined the change (code \(error.rawValue)). Check your connections and exit full screen.")
             )
         }
     }
@@ -68,7 +75,10 @@ public enum Changes {
     private static func commit(preview: Bool, _ work: (CGDisplayConfigRef) throws -> Void) throws {
         var config: CGDisplayConfigRef?
         try check(CGBeginDisplayConfiguration(&config))
-        guard let config else { throw DisplayError("Не удалось начать настройку дисплеев.") }
+        guard let config else {
+            throw DisplayError(
+                L10n.text("Не удалось начать настройку дисплеев.", "Couldn’t start configuring the displays."))
+        }
         do { try work(config) } catch {
             CGCancelDisplayConfiguration(config)
             throw error
@@ -78,7 +88,8 @@ public enum Changes {
 
     public static func enable(_ display: CGDirectDisplayID, enabled: Bool, preview: Bool) throws {
         guard enabled || CGDisplayIsMain(display) == 0 else {
-            throw DisplayError("Сначала выберите другой главный экран.")
+            throw DisplayError(
+                L10n.text("Сначала выберите другой главный экран.", "Choose another main display first."))
         }
         try commit(preview: preview) { try check(LDEnable($0, display, enabled)) }
     }
@@ -91,12 +102,15 @@ public enum Changes {
         let eligible = screens.filter { $0.inUse && changed.contains($0.key) }
         let keys = Set(eligible.map(\.key))
         try Mapping.validate(map, available: keys)
-        guard eligible.count == keys.count else { throw DisplayError("Неоднозначные идентификаторы дисплеев.") }
+        guard eligible.count == keys.count else {
+            throw DisplayError(
+                L10n.text("Неоднозначные идентификаторы дисплеев.", "The display identifiers aren’t unique."))
+        }
         let byKey = Dictionary(uniqueKeysWithValues: eligible.map { ($0.key, $0) })
         try commit(preview: preview) { config in
             for item in map {
                 guard let target = byKey[item.key], target.isCurrent else {
-                    throw DisplayError("Дисплей был отключён.")
+                    throw DisplayError(L10n.text("Дисплей был отключён.", "The display was disconnected."))
                 }
                 let id = target.id
                 if arrange {
@@ -115,7 +129,10 @@ public enum Changes {
                         let raw = modes.first(where: { Mode($0) == mode })
                             ?? modes.first(where: { Mode($0).equivalent(to: mode) })
                     else {
-                        throw DisplayError("Режим \(mode.size.detail) · \(mode.frequency) больше недоступен.")
+                        throw DisplayError(
+                            L10n.text(
+                                "Режим \(mode.size.detail) · \(mode.frequency) больше недоступен.",
+                                "The \(mode.size.detail) · \(mode.frequency) mode is no longer available."))
                     }
                     try check(CGConfigureDisplayWithDisplayMode(config, id, raw, nil))
                 }
@@ -127,17 +144,27 @@ public enum Changes {
     }
 
     public static func rotate(_ id: UInt32, to degrees: Int) throws {
-        if !LDRotate(id, Int32(degrees)) { throw DisplayError("Поворот недоступен на этом дисплее.") }
+        if !LDRotate(id, Int32(degrees)) {
+            throw DisplayError(
+                L10n.text("Поворот недоступен на этом дисплее.", "This display doesn’t support rotation."))
+        }
     }
     public static func preset(_ id: UInt32, index: Int) throws {
-        if !LDSetPreset(id, Int32(index)) { throw DisplayError("Не удалось выбрать пресет Apple.") }
+        if !LDSetPreset(id, Int32(index)) {
+            throw DisplayError(L10n.text("Не удалось выбрать пресет Apple.", "Couldn’t select the Apple preset."))
+        }
     }
     public static func hdr(_ id: UInt32, enabled: Bool) throws {
-        if !LDSetHDR(id, enabled) { throw DisplayError("Переключение HDR недоступно.") }
+        if !LDSetHDR(id, enabled) {
+            throw DisplayError(L10n.text("Переключение HDR недоступно.", "HDR switching is unavailable."))
+        }
     }
     public static func profile(_ id: UInt32, url: URL?) throws {
         if !LDSetICC(id, url) {
-            throw DisplayError("ColorSync отклонила профиль. Используйте профиль RGB для монитора.")
+            throw DisplayError(
+                L10n.text(
+                    "ColorSync отклонила профиль. Используйте профиль RGB для монитора.",
+                    "ColorSync rejected the profile. Choose an RGB display profile."))
         }
     }
 }

@@ -2,6 +2,7 @@ import AppKit
 import CoreImage
 import MetalKit
 import ScreenCaptureKit
+import LumaLanguage
 
 enum VideoTurn: Int, CaseIterable, Codable {
     case none = 0, right = 90, inverted = 180, left = 270
@@ -162,7 +163,10 @@ final class PreviewCanvas: MTKView {
 
     init(gpu: MTLDevice?, hdr: Bool) throws {
         guard let gpu, let queue = gpu.makeCommandQueue() else {
-            throw StudioError("Для просмотра требуется графический процессор с поддержкой Metal.")
+            throw StudioError(
+                L10n.text(
+                    "Для просмотра требуется графический процессор с поддержкой Metal.",
+                    "Preview requires a GPU that supports Metal."))
         }
         self.queue = queue
         outputSpace = CGColorSpace(name: hdr ? CGColorSpace.extendedLinearDisplayP3 : CGColorSpace.sRGB)!
@@ -173,7 +177,9 @@ final class PreviewCanvas: MTKView {
         colorspace = outputSpace
         if hdr {
             guard let metal = layer as? CAMetalLayer else {
-                throw StudioError("Metal не предоставил слой с поддержкой HDR.")
+                throw StudioError(
+                    L10n.text(
+                        "Metal не предоставил слой с поддержкой HDR.", "Metal couldn’t create an HDR display layer."))
             }
             metal.wantsExtendedDynamicRangeContent = true
         }
@@ -359,7 +365,7 @@ final class PreviewPanel: NSWindow {
         hidesOnDeactivate = false
         isMovableByWindowBackground = target == nil
         contentView = canvas
-        title = "LumaDeck · Картинка в картинке"
+        title = L10n.text("LumaDeck · Картинка в картинке", "LumaDeck · Picture in Picture")
         if let target {
             setFrame(target.frame, display: true)
         } else {

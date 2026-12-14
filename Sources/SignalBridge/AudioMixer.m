@@ -390,7 +390,7 @@ OSStatus LDAudioCheck(LDAudioEngine *engine) {
     return noErr;
 }
 
-OSStatus LDAudioStart(LDAudioEngine *engine, AudioDeviceID output) {
+OSStatus LDAudioStart(LDAudioEngine *engine, AudioDeviceID output, bool english) {
     if (@available(macOS 14.2, *)) {
         if (engine->aggregate || engine->tap || engine->proc) return kAudioHardwareIllegalOperationError;
         AudioDeviceID current = 0;
@@ -417,7 +417,7 @@ OSStatus LDAudioStart(LDAudioEngine *engine, AudioDeviceID output) {
         CATapDescription *description =
             [[CATapDescription alloc] initStereoGlobalTapButExcludeProcesses:@[@(ownProcess)]];
         if (!description) return LDMixUnavailable;
-        description.name = @"LumaDeck · Системный звук";
+        description.name = english ? @"LumaDeck · System Audio" : @"LumaDeck · Системный звук";
         description.privateTap = YES;
         description.muteBehavior = CATapMutedWhenTapped;
         status = AudioHardwareCreateProcessTap(description, &engine->tap);
@@ -428,7 +428,7 @@ OSStatus LDAudioStart(LDAudioEngine *engine, AudioDeviceID output) {
 
         NSDictionary *graph = @{
             @kAudioAggregateDeviceUIDKey: [@"LumaDeck.Mixer." stringByAppendingString:NSUUID.UUID.UUIDString],
-            @kAudioAggregateDeviceNameKey: @"LumaDeck · Микшер",
+            @kAudioAggregateDeviceNameKey: (english ? @"LumaDeck · Mixer" : @"LumaDeck · Микшер"),
             @kAudioAggregateDeviceIsPrivateKey: @YES,
             @kAudioAggregateDeviceIsStackedKey: @NO,
             @kAudioAggregateDeviceTapAutoStartKey: @NO,

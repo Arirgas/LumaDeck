@@ -1,87 +1,100 @@
 # LumaDeck
 
-Управление дисплеями Mac из строки меню. Открытое приложение на SwiftUI и AppKit с русским интерфейсом и лицензией [MIT](LICENSE). Все возможности входят в одну сборку. Регистрация, подписка, внешние сервисы и установка драйверов не требуются.
+**Make text easier to read on a 4K TV, match brightness across monitors, or restore your desk setup from the Mac menu bar.**
 
-**[Скачать LumaDeck 0.5.0 для Apple Silicon](https://github.com/Arirgas/LumaDeck/releases/download/v0.5.0/LumaDeck-0.5.0-arm64.zip)** · [Сайт](https://arirgas.github.io/LumaDeck/) · [Релиз](https://github.com/Arirgas/LumaDeck/releases/tag/v0.5.0) · [Проверка подписи и контрольной суммы](docs/Release.md)
+LumaDeck is a free, open-source display manager for macOS. It works with every monitor and TV that macOS recognizes, as well as your Mac’s built-in display. Every feature is included. No account or subscription required.
 
-Приложение подписано Developer ID и прошло нотариализацию Apple. Квитанция встроена в приложение. Распакуйте ZIP и перенесите LumaDeck в «Программы».
+**[Download LumaDeck 0.6.0 for Apple silicon](https://github.com/Arirgas/LumaDeck/releases/download/v0.6.0/LumaDeck-0.6.0-arm64.zip)** · [Website](https://arirgas.github.io/LumaDeck/en/) · [Release notes and source](https://github.com/Arirgas/LumaDeck/releases/tag/v0.6.0) · [Русский](README.ru.md)
 
-[Автономный режим](docs/Offline.md) включён при новой установке. Его можно изменить в «Настройках». Без интернета работают управление дисплеями, профили, локальные команды, фильтры и виртуальные экраны. Для сетевого пульта, внешних HTTP-интеграций и Bash отключите автономный режим.
+## Get started
 
-Требуется macOS 14 или новее. На macOS 26 и новее боковая панель, плавающие кнопки, индикаторы и меню используют [Liquid Glass](https://developer.apple.com/documentation/swiftui/applying-liquid-glass-to-custom-views). На более ранних системах используются стандартные материалы. Оформление можно менять независимо от macOS.
+**Requires macOS 14 or later on Apple silicon.** The app runs natively on arm64. Control Center widgets require macOS 26 or later.
 
-Пакет для Apple Silicon содержит только arm64. Скрипт сборки проверяет каждый исполняемый компонент, включая расширение Пункта управления. На Mac с чипом Apple для запуска этой сборки Rosetta не нужна. Подробнее о [предупреждении macOS 28](https://support.apple.com/en-us/102527). Работа на самой macOS 28 пока не проверялась.
+LumaDeck is signed with Developer ID and notarized by Apple. The notarization ticket is attached to the app for offline verification. [Verify the download](docs/Release.md).
 
-В [версии 0.4.0](docs/Validation.md) добавлены расширенные профили, правила синхронизации, запись сочетаний, проверка EDID без записи, адаптация к освещению и новые функции показа. На Hisense проверены HDR10 при 4K 120 Гц и автоматический возврат с 60 Гц.
+1. Unzip the download, move `LumaDeck.app` to **Applications**, and open it.
+2. Select a display in the sidebar. If two monitors have the same name, choose **Arrangement → Identify**.
+3. In **Settings → Language**, choose **System Default**, **English**, or **Русский**. Quit and reopen LumaDeck to apply the change.
 
-## Запуск
+Close the window to keep LumaDeck in the menu bar. Click the display icon for quick settings. Right-click or Option-click it to reopen the full window.
 
-Откройте `LumaDeck.app`. При первом запуске появится окно обзора. После закрытия окна приложение останется в строке меню. Левый щелчок по значку монитора открывает быстрые настройки, правый или ⌥-щелчок возвращает полное окно. Если значок скрыт за вырезом дисплея, откройте приложение ещё раз в Finder.
+## Try it on your setup
 
-- **Обзор** даёт доступ к яркости, затемнению, температуре, разрешению и частоте. Звезда сохраняет размер рабочего стола в избранное для конкретного дисплея.
-- **Разрешение** показывает размеры рабочего стола в точках и буфера рендеринга в пикселях. Список включает доступные через Quartz режимы HiDPI и 1×. При смене размера приложение старается сохранить частоту. В адаптивных режимах показывается значение из описания режима, а фактическая частота меняется.
-- **Свет и цвет** управляет подсветкой или программной яркостью, балансом белого, гаммой, контрастом, каналами RGB, пресетами Apple и профилями ICC. В избранное можно добавить до пяти ICC на дисплей. Есть коррекция гаммы отдельных каналов и живые фильтры на группу экранов. Для некоторых внешних дисплеев доступно переключение HDR. [Условия работы усиления XDR и коррекции цвета](docs/Light.md).
-- **Монитор** показывает сведения об экране, расширенные параметры DPCD, статус DSC и команды DDC/CI. [Как проверить EDID и управление монитором](docs/Monitors.md).
-- **Звук** управляет системным выходом, программной громкостью цифровых устройств, балансом, десятиполосным эквалайзером и динамической обработкой. [Подключение и ограничения](docs/Audio.md).
-- **Пульт ТВ** показывает частоты, HDR и состояние HDMI-CEC. «Открепить» оставляет пульт поверх других окон. Для совместимого оборудования доступны питание, звук, выбор входа и сетевой пульт. [Настройка телевизора и проверка на Hisense](docs/TV.md).
-- **Параметры EDID** показывают развёртку и форматы цвета. Здесь можно выбрать передаваемый формат и глубину цвета на совместимом Mac, подготовить серию дополнительных HiDPI-размеров, установить или вернуть системный файл, изменить и экспортировать описание монитора. [Как работают переопределения](docs/Monitors.md).
-- **Расстановка** позволяет перетаскивать экраны, выбирать главный дисплей, настраивать видеоповтор, поворачивать и временно отключать совместимые второстепенные мониторы. Привязка краёв подстраивается под смену масштаба. Отдельно можно [запоминать позиции окон](docs/Windows.md).
-- **Студия** создаёт виртуальные дисплеи, показывает дисплей, окна или приложения в нескольких плавающих окнах и передаёт изображение на другие мониторы. Доступны вкладки, шаблоны, кадрирование, поворот, отражение, фильтры, таблицы .cube и передача указателя. [Руководство по Студии](docs/Studio.md).
-- **Профили** сохраняют рабочую область, режимы, видеоповтор, яркость и эффекты. Дополнительно можно сохранить HDR, ICC, пресеты Apple и поворот. В именованных группах настраиваются роли экранов, яркость, цвет, DDC и сопоставление масштаба. [Примеры профилей, групп и сочетаний клавиш](docs/Profiles.md). При повторном подключении того же комплекта экранов можно автоматически применять световую часть профиля и восстанавливать режимы с подтверждением.
-- **Автоматизация** запускает профили при смене набора дисплеев, пробуждении, выборе приложения и по времени. Можно добавить [регуляторы и действия по событиям](docs/Integrations.md), закрепить расположение и режимы, настроить пары ICC для SDR/HDR и пользоваться [консолью и локальным HTTP](docs/HTTP.md). Приложение поддерживает [CLI, URL и MCP](docs/CLI.md), [«Команды» и Пункт управления](docs/Shortcuts.md).
-- **Настройки** управляют запуском при входе, оформлением, горячими клавишами и дневной или вечерней температурой. Здесь можно настроить таймер автосна, аппаратные клавиши и индикатор у выреза. [Команды для Терминала](docs/CLI.md) работают и без открытого окна.
-
-Для подключения телевизора выберите его в боковой панели. Начните с «Пульт ТВ» и «Звук». Нажмите «Опознать» в «Расстановке», если совпадают имена дисплеев. Режим «Чёрный экран» закрывает дисплей чёрным слоем до щелчка по нему. Этот режим не отключает питание.
-
-### Нестандартное разрешение
-
-Для доступного в системе режима используйте «Разрешение» и фильтр HiDPI. Для другого размера выберите «Свой размер HiDPI». LumaDeck создаст виртуальный дисплей и предложит показывать на физическом экране его рабочий стол. Этот режим может увеличить задержку, изменить соотношение сторон и ограничить HDR. Чтобы вернуться к обычному рабочему столу, откройте «Студия» и отключите созданный экран.
-
-### Подтверждение и сброс
-
-При смене режима, расположения, видеоповтора, системного профиля или создании виртуального экрана приложение просит подтвердить результат в течение 15 секунд. Без подтверждения оно пытается вернуть прежнюю конфигурацию. Разрешение и расположение сохраняются на текущий сеанс. Если экран физически отключили или старый режим исчез, полный возврат может оказаться невозможным.
-
-При создании виртуального экрана macOS может автоматически включить видеоповтор или перенести окна. Для расширенного рабочего стола после подтверждения выберите «Расстановка» и «Выключить видеоповтор». При завершении LumaDeck все созданные им виртуальные экраны отключаются.
-
-Изменения аппаратной яркости, DDC, звука, положения ползунков и планировщика применяются сразу. Перед сменой видеовхода проверьте, как вернуть его физическими кнопками. В случае конфликта не используйте одновременно несколько программ, изменяющих цвет, яркость или расположение. При штатном выходе LumaDeck снимает свои программные эффекты. Подтверждённые системные профили, аппаратные настройки и громкость могут сохраниться.
-
-### Клавиатура
-
-Включите глобальные сочетания в «Настройках». По умолчанию они выключены.
-
-| Клавиши | Действие |
+| What you want to do | Where to start |
 | --- | --- |
-| ⌃ ⌥ L | Показать или скрыть окно |
-| ⌃ ⌥ ↑ или ↓ | Изменить яркость выбранного дисплея на 5 процентных пунктов |
-| ⌃ ⌥ ← или → | Перейти между избранными разрешениями |
-| ⌃ ⌥ 0 | Сбросить программные эффекты всех дисплеев |
+| Make text larger on a 4K display | Filter **Resolution** by **HiDPI**. A 1920 × 1080 desktop can render at 3840 × 2160. Star your favorite sizes and choose a refresh rate. |
+| Check what reaches your TV | **EDID & Signal** shows the timing, color format, and bit depth reported by the driver. Check **TV Remote** for supported controls. |
+| Adjust a monitor from your Mac | Try **Monitor** for DDC/CI brightness, contrast, volume, and input controls. **Brightness & Color** offers software dimming, white balance, and ICC profiles. |
+| Switch between work and movie night | Save the layout, brightness, and HDR settings in **Profiles**. Use **Automation** to recall a profile when a display connects or your Mac wakes. |
+| Keep two screens in sync | Group displays in **Profiles**. Choose **Match** for equal levels or **Relative** to preserve the difference until a control reaches its limit. |
+| Watch one window while working in another | In **Studio**, float a preview above other apps. Crop it, flip it for a teleprompter, or send it to another display. |
 
-Сочетания можно менять. Клавиши для пульта, микшера, HDR, Night Shift, чёрного экрана и профилей настраиваются отдельно. Их можно направлять на экран под указателем. Когда окно активно, ⌘ B открывает быстрые настройки, ⌘ R обновляет список экранов, ⌘ W закрывает окно и ⌘ Q завершает приложение.
+Need a size macOS doesn’t list? **Resolution → Custom HiDPI Resolution** creates a virtual display and mirrors it to your screen. This can add latency, introduce black bars, or limit HDR. Disconnect the virtual display in **Studio** to switch back.
 
-## Сборка из исходников
+## Guides
 
-Для сборки нужен macOS SDK 26 или новее с компилятором Swift 6.2 или новее. Используется режим совместимости Swift 5. Внешних зависимостей Swift Package Manager нет.
+- [Set up a monitor or TV](docs/en/Displays.md) covers readable 4K scaling, HDR, DDC/CI, TV remotes, and recovery.
+- [Adjust brightness, color, and audio](docs/en/Media.md) also explains how to use virtual displays and Picture in Picture.
+- [Automate your setup](docs/en/Automation.md) walks you through profiles, window layouts, Shortcuts, and local commands.
+
+## Before changing hardware settings
+
+- **Confirm mode and layout changes within 15 seconds.** Otherwise LumaDeck tries to restore the previous setup, provided the original displays and modes are still available.
+- **Hardware controls** take effect immediately. Before changing inputs, check how to switch back using the monitor’s buttons. DDC/CI, HDMI-CEC, and HDR depend on your hardware and connection.
+- **Audio** adds software volume for stereo HDMI outputs. The mixer requires macOS 14.2 or later and system audio permission. Lower the TV volume first. Stopping the mixer restores the original level.
+- **Test EDID edits on a copy first.** System overrides require administrator access and can affect every display of the same model.
+
+Some advanced features use private macOS interfaces and may stop working after a system update.
+
+## Privacy and offline use
+
+**Offline Mode is on for new installations.** Profiles and preferences stay on your Mac. Live previews and audio are processed in memory. macOS asks separately for screen recording, system audio, or Accessibility access when a feature needs it.
+
+Offline Mode pauses network remotes, external HTTP requests, and custom Bash scripts. Local commands, loopback HTTP, DDC/CI, and supported HDMI-CEC controls still work. Upgrades preserve existing active integrations. Review **Settings → Offline Mode** after upgrading.
+
+To force offline operation for one session, quit LumaDeck and run the following command.
 
 ```sh
+open /Applications/LumaDeck.app --args --offline
+```
+
+## Inspect displays from Terminal
+
+These commands read display information without changing settings. The last command checks the running app’s status, including `offline` and `forcedOffline`.
+
+```sh
+LUMA="/Applications/LumaDeck.app/Contents/MacOS/LumaDeck"
+"$LUMA" list --json
+"$LUMA" modes
+"$LUMA" ctl status
+```
+
+Run `"$LUMA" help` for more commands. Requests to the running app are read-only by default. Enable changes in **Automation**.
+
+## Build from source
+
+Use full Xcode 26 or later with the macOS 26 SDK or newer and Swift 6.2 or later. The project uses Swift 5 language mode with no external package dependencies.
+
+```sh
+git clone --branch v0.6.0 https://github.com/Arirgas/LumaDeck.git
+cd LumaDeck
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 ./Scripts/build.sh
 open build/release-arm64/LumaDeck.app
 ```
 
-Сценарий по умолчанию собирает arm64. Используйте полный Xcode 26 или новее для метаданных «Команд», расширения WidgetKit и тестов. При наличии только Command Line Tools сборка может содержать лишь основное приложение. Ветка Intel в исходниках сохранена для отдельной сборки на Intel. Выпуск 0.5.0 на Intel не тестировался. Собственная сборка по умолчанию получает локальную подпись ad hoc. Для распространения см. [инструкции по Developer ID и нотариализации](docs/Release.md).
+Local builds use ad hoc signing by default. The script checks the architecture of every executable in the bundle. Intel builds are untested for this release.
 
 ```sh
 Scripts/check-native.sh build/release-arm64/LumaDeck.app arm64
-DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --arch arm64 --skip VirtualDisplaySmokeTests
+LUMADECK_LANGUAGE=en swift test --arch arm64
+LUMADECK_LANGUAGE=ru swift test --arch arm64 --skip-build
 ```
 
-Для XCTest нужен полный Xcode. Обычный набор тестов не переключает экраны. Интеграционный тест виртуального дисплея запускается отдельно в графическом сеансе. Сохраните работу перед его запуском. Он временно создаёт экран с размером основного рабочего стола, проверяет буфер HiDPI через отдельный процесс, удаляет экран и сверяет конфигурацию.
+The virtual display smoke test is opt-in because it temporarily changes the desktop. Hardware tests also require explicit opt-in.
 
-```sh
-DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer LUMADECK_VIRTUAL_TEST=1 swift test --filter VirtualDisplaySmokeTests
-```
+## Further reading
 
-## Границы текущей версии
+Additional technical references are available in Russian. See the [feature matrix](docs/Features.md), [hardware test results](docs/Validation.md), [monitor and EDID guide](docs/Monitors.md), [offline behavior](docs/Offline.md), and [CLI, URL, and MCP reference](docs/CLI.md).
 
-Подробное [сопоставление возможностей и результаты проверки](docs/Features.md) отделяют работающие сценарии от экспериментальных и запланированных. LumaDeck использует собственную реализацию. Проект не связан с разработчиками BetterDisplay. Код и ресурсы BetterDisplay для сборки и запуска не нужны.
-
-Профили и предпочтения хранятся локально в UserDefaults с идентификатором `org.lumadeck.macos`. Доступ к изображению запрашивается при запуске показа. Видеопоток не записывается и не отправляется по сети. Автозапуск включается отдельно. Использование закрытых интерфейсов macOS ограничивает совместимость с будущими системами.
+LumaDeck is an independent project released under the [MIT License](LICENSE). It is unaffiliated with BetterDisplay.

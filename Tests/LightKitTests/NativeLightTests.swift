@@ -1,3 +1,4 @@
+import LumaLanguage
 import Foundation
 import XCTest
 @testable import LightKit
@@ -17,6 +18,11 @@ final class NativeLightTests: XCTestCase {
         1 1 0
         1 1 1
         """
+
+    func testBrightnessLabelsUseRoundedUnits() {
+        XCTAssertEqual(PanelMeter.brightnessLabel(1.05), L10n.text("1 нит", "1 nit"))
+        XCTAssertEqual(PanelMeter.brightnessLabel(4.9), L10n.text("5 нит", "5 nits"))
+    }
 
     func testNativeBrightnessScaleAndLockout() throws {
         let values: [String: NSNumber] = [

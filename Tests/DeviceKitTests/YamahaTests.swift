@@ -1,3 +1,4 @@
+import LumaLanguage
 import Foundation
 import XCTest
 @testable import DeviceKit
@@ -104,6 +105,6 @@ final class YamahaTests: XCTestCase {
             guard !replies.isEmpty else { throw DeviceIssue("Offline") }
             return replies.removeFirst()
         }
-        XCTAssertTrue(result.status.contains("не подтверждено"))
+        XCTAssertTrue(result.status.contains(L10n.text("не подтверждено", "Couldn’t confirm")))
     }
 }

@@ -1,3 +1,4 @@
+import LumaLanguage
 import AppKit
 import ColorSync
 import DisplayBridge
@@ -32,8 +33,8 @@ public struct Mode: Codable, Hashable, Identifiable, Sendable {
     public var id: String { "\(systemID):\(size.detail):\(hundredths)" }
     public var hz: Double { Double(hundredths) / 100 }
     public var frequency: String {
-        if hundredths == 0 { return "Авто" }
-        return hz.formatted(.number.precision(.fractionLength(0...2))) + " Гц"
+        if hundredths == 0 { return L10n.text("Авто", "Auto") }
+        return hz.formatted(.number.precision(.fractionLength(0...2))) + L10n.text(" Гц", " Hz")
     }
 
     public init(size: PixelSize, hz: Double, systemID: Int32) {
@@ -87,7 +88,11 @@ public struct Screen: Identifiable {
     public var isCurrent: Bool {
         CGDisplayIsOnline(id) != 0 && !key.hasPrefix("display-") && Self.key(for: id) == key
     }
-    public var symbol: String { main ? "Главный" : (mirroredBy == 0 ? "Расширение" : "Повтор") }
+    public var symbol: String {
+        main
+            ? L10n.text("Главный", "Main")
+            : (mirroredBy == 0 ? L10n.text("Расширение", "Extended") : L10n.text("Повтор", "Mirrored"))
+    }
     public func variants(_ size: PixelSize) -> [Mode] {
         modes.filter { $0.size == size }.sorted { $0.hundredths > $1.hundredths }
     }
@@ -115,7 +120,10 @@ public struct Screen: Identifiable {
         active = CGDisplayIsActive(id) != 0
         mirroredBy = CGDisplayMirrorsDisplay(id)
         bounds = CGDisplayBounds(id)
-        name = builtin ? "Встроенный дисплей" : native?.localizedName ?? "Дисплей \(id)"
+        name =
+            builtin
+            ? L10n.text("Встроенный дисплей", "Built-in Display")
+            : native?.localizedName ?? L10n.text("Дисплей \(id)", "Display \(id)")
         current = CGDisplayCopyDisplayMode(id).map(Mode.init)
         var unique: [PixelSize: [Int: Mode]] = [:]
         for mode in Self.rawModes(id).map(Mode.init) {

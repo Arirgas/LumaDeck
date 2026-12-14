@@ -1,3 +1,4 @@
+import LumaLanguage
 import DeckCore
 import SwiftUI
 import LightKit
@@ -13,50 +14,64 @@ struct GroupTuning: View {
     @EnvironmentObject var deck: Deck
     @Binding var group: DisplayGroup
     var body: some View {
-        DisclosureGroup("Источники и получатели") {
+        DisclosureGroup(L10n.text("Источники и получатели", "Sources and Receivers")) {
             VStack(alignment: .leading, spacing: 9) {
-                Text("Только изменения на источниках передаются получателям. Один экран может выполнять обе роли.")
-                    .foregroundStyle(.secondary)
+                Text(
+                    L10n.text(
+                        "Только изменения на источниках передаются получателям. Один экран может выполнять обе роли.",
+                        "Changes made on a source are sent to its receivers. A display can do both.")
+                )
+                .foregroundStyle(.secondary)
                 ForEach(deck.available.filter { group.members.contains($0.key) }) { s in
                     HStack {
                         Text(s.name).lineLimit(1)
                         Spacer()
-                        Toggle("Источник", isOn: member(s.key, \.sources))
-                        Toggle("Получатель", isOn: member(s.key, \.receivers))
+                        Toggle(L10n.text("Источник", "Source"), isOn: member(s.key, \.sources))
+                        Toggle(L10n.text("Получатель", "Receiver"), isOn: member(s.key, \.receivers))
                     }
                 }
-                Button("Все участники в обеих ролях") {
+                Button(L10n.text("Все участники в обеих ролях", "Make Every Display a Source and Receiver")) {
                     group.plan.sources = nil; group.plan.receivers = nil
                 }.buttonStyle(.link)
             }.padding(.top, 6)
         }
-        DisclosureGroup("Правила синхронизации") {
+        DisclosureGroup(L10n.text("Правила синхронизации", "Sync Rules")) {
             VStack(alignment: .leading, spacing: 10) {
-                Text("«Значение» выравнивает регуляторы. «Изменение» сохраняет разницу, пока шкала позволяет.")
-                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(
+                    L10n.text(
+                        "«Значение» выравнивает регуляторы. «Изменение» сохраняет разницу, пока шкала позволяет.",
+                        "Match sets the same level on each display. Relative keeps the difference between them until a control reaches its limit."
+                    )
+                )
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 ForEach(
                     [
                         "Яркость", "Затемнение", "Контраст", "Гамма", "Температура", "Оттенок", "Цветовые каналы",
                         "Усиление HDR",
                     ], id: \.self
                 ) { name in
-                    field(name, name)
+                    field(name, localizedControl(name))
                 }
                 Toggle(
-                    "Передавать живые фильтры",
+                    L10n.text("Передавать живые фильтры", "Sync live filters"),
                     isOn: Binding(
                         get: { group.plan.behavior("filters") != .separate },
                         set: { group.plan.controls["filters"] = $0 ? .level : .separate }))
-                Toggle("Учитывать диапазоны регуляторов", isOn: $group.plan.normalized)
+                Toggle(
+                    L10n.text("Учитывать диапазоны регуляторов", "Adjust for different control ranges"),
+                    isOn: $group.plan.normalized)
                 Divider()
-                Text("Аппаратные регуляторы DDC").font(.headline)
+                Text(L10n.text("Аппаратные регуляторы DDC", "DDC Hardware Controls")).font(.headline)
                 Text(
-                    "Только ручные изменения на вкладке «Монитор». Питание и видеовход не передаются. Перед синхронизацией звука уменьшите громкость на самом устройстве."
+                    L10n.text(
+                        "Только ручные изменения на вкладке «Монитор». Питание и видеовход не передаются. Перед синхронизацией звука уменьшите громкость на самом устройстве.",
+                        "Only manual changes in Monitor are shared. Power and input stay independent. Turn down the volume on each device before syncing audio."
+                    )
                 ).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 ForEach(Array(MonitorControl.linkedControls.prefix(4)), id: \.name) { control in
                     field("ddc." + control.name, control.title, hardware: true)
                 }
-                DisclosureGroup("Дополнительные регуляторы DDC") {
+                DisclosureGroup(L10n.text("Дополнительные регуляторы DDC", "More DDC Controls")) {
                     ForEach(Array(MonitorControl.linkedControls.dropFirst(4)), id: \.name) { control in
                         field("ddc." + control.name, control.title, hardware: true)
                     }
@@ -64,22 +79,34 @@ struct GroupTuning: View {
             }.padding(.top, 6)
         }
         if group.matchScale || group.matchResolution == true || group.matchRate == true {
-            DisclosureGroup("Автоматическое сопоставление") {
+            DisclosureGroup(L10n.text("Автоматическое сопоставление", "Automatic Matching")) {
                 VStack(alignment: .leading, spacing: 9) {
                     if group.matchScale && group.matchResolution != true {
                         HStack {
-                            Text("Допуск размера")
+                            Text(L10n.text("Допуск размера", "Size Tolerance"))
                             Slider(
                                 value: Binding(get: { group.plan.scaleTolerance }, set: { group.plan.tolerance = $0 }),
                                 in: 0...50, step: 1)
-                            Text("\(Int(group.plan.scaleTolerance)) %").monospacedDigit()
+                            Text(L10n.text("\(Int(group.plan.scaleTolerance)) %", "\(Int(group.plan.scaleTolerance))%"))
+                                .monospacedDigit()
                         }
                     }
-                    Toggle("Отслеживать внешние изменения режима", isOn: $group.plan.monitorModes)
-                    if group.plan.monitorModes { Toggle("Подбирать при подключении", isOn: $group.plan.matchOnConnect) }
-                    Toggle("Разрешать замену защищённых режимов", isOn: $group.plan.overrideProtection)
+                    Toggle(
+                        L10n.text("Отслеживать внешние изменения режима", "Follow mode changes made outside LumaDeck"),
+                        isOn: $group.plan.monitorModes)
+                    if group.plan.monitorModes {
+                        Toggle(
+                            L10n.text("Подбирать при подключении", "Match displays when connected"),
+                            isOn: $group.plan.matchOnConnect)
+                    }
+                    Toggle(
+                        L10n.text("Разрешать замену защищённых режимов", "Allow changes to protected display modes"),
+                        isOn: $group.plan.overrideProtection)
                     Text(
-                        "При конфликте нескольких источников режим получателя не меняется. Результат нужно подтвердить на Mac."
+                        L10n.text(
+                            "При конфликте нескольких источников режим получателя не меняется. Результат нужно подтвердить на Mac.",
+                            "If sources disagree, the receiving display keeps its current mode. Confirm any changes on your Mac."
+                        )
                     ).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }.padding(.top, 6)
             }
@@ -94,7 +121,7 @@ struct GroupTuning: View {
                     get: { group.plan.behavior(key, hardware: hardware) }, set: { group.plan.controls[key] = $0 })
             ) {
                 ForEach(ValueLink.allCases.filter { key != "ddc.mute" || $0 != .delta }, id: \.self) {
-                    Text($0.rawValue).tag($0)
+                    Text($0.title).tag($0)
                 }
             }.labelsHidden().frame(width: 151)
         }
@@ -240,5 +267,21 @@ extension Deck {
             await prior?.value
             await action()
         }
+    }
+}
+
+// UserDefaults uses the original control names as stable identifiers.
+func localizedControl(_ key: String) -> String {
+    guard L10n.isEnglish else { return key }
+    switch key {
+    case "Яркость": return "Brightness"
+    case "Затемнение": return "Dimming"
+    case "Контраст": return "Contrast"
+    case "Гамма": return "Gamma"
+    case "Температура": return "Color Temperature"
+    case "Оттенок": return "Tint"
+    case "Цветовые каналы": return "Color Channels"
+    case "Усиление HDR": return "XDR Boost"
+    default: return key
     }
 }

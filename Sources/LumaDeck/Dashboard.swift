@@ -1,3 +1,4 @@
+import LumaLanguage
 import SwiftUI
 import DeckCore
 import StudioKit
@@ -15,7 +16,7 @@ struct Dashboard: View {
                 .padding(.leading, 9).padding(.vertical, 9)
             VStack(spacing: 0) {
                 HStack(spacing: 13) {
-                    Text(deck.page.rawValue).font(.system(size: 22, weight: .semibold)).tracking(-0.4)
+                    Text(deck.page.title).font(.system(size: 22, weight: .semibold)).tracking(-0.4)
                     Spacer()
                     if deck.busy { ProgressView().controlSize(.small) }
                     FloatingGroup {
@@ -24,14 +25,15 @@ struct Dashboard: View {
                                 Button {
                                     deck.page = .profiles
                                 } label: {
-                                    Label("Сохранить профиль", systemImage: "plus").padding(.horizontal, 4)
+                                    Label(L10n.text("Сохранить профиль", "Save Profile"), systemImage: "plus").padding(
+                                        .horizontal, 4)
                                 }.glassAction()
                             }
                             Button {
                                 deck.message = nil; deck.refresh()
                             } label: {
                                 Image(systemName: "arrow.clockwise").frame(width: 17, height: 17)
-                            }.glassAction().tint(nil).help("Обновить список дисплеев")
+                            }.glassAction().tint(nil).help(L10n.text("Обновить список дисплеев", "Refresh Displays"))
                                 .keyboardShortcut("r")
                         }.controlSize(.large)
                     }
@@ -86,20 +88,26 @@ struct Dashboard: View {
                 Surface {
                     Text(screen.name).font(.headline)
                     Text(
-                        screen.mirroredBy != 0 ? "Экран повторяет изображение другого дисплея." : "Этот экран отключён."
+                        screen.mirroredBy != 0
+                            ? L10n.text(
+                                "Экран повторяет изображение другого дисплея.",
+                                "This display is mirroring another display.")
+                            : L10n.text("Этот экран отключён.", "This display is disconnected.")
                     )
-                    Button("Перейти к расстановке") { deck.page = .layout }
+                    Button(L10n.text("Перейти к расстановке", "Open Arrangement")) { deck.page = .layout }
                 }
             }
         } else {
-            ContentUnavailableView("Нет подключённых дисплеев", systemImage: "display.trianglebadge.exclamationmark")
+            ContentUnavailableView(
+                L10n.text("Нет подключённых дисплеев", "No Displays Connected"),
+                systemImage: "display.trianglebadge.exclamationmark")
         }
     }
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 3) {
             Brand().padding(.leading, 4).padding(.bottom, 10)
-            heading("Дисплеи")
+            heading(L10n.text("Дисплеи", "Displays"))
             ScrollView {
                 VStack(spacing: 4) {
                     ForEach(deck.screens) { screen in
@@ -112,8 +120,9 @@ struct Dashboard: View {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(screen.name).font(.system(size: 12, weight: .medium)).lineLimit(1)
                                         .minimumScaleFactor(0.8)
-                                    Text(screen.inUse ? screen.symbol : "Отключён").foregroundStyle(.secondary).font(
-                                        .caption)
+                                    Text(screen.inUse ? screen.symbol : L10n.text("Отключён", "Disconnected"))
+                                        .foregroundStyle(.secondary).font(
+                                            .caption)
                                 }
                                 Spacer(minLength: 0)
                                 if screen.id == deck.selected {
@@ -129,9 +138,9 @@ struct Dashboard: View {
             }.frame(height: min(96, CGFloat(deck.screens.count) * 54))
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
-                    heading("Управление").padding(.top, 6)
+                    heading(L10n.text("Управление", "Controls")).padding(.top, 6)
                     ForEach([Page.overview, .modes, .light, .monitor, .sound, .remote]) { nav($0) }
-                    heading("Инструменты").padding(.top, 8)
+                    heading(L10n.text("Инструменты", "Tools")).padding(.top, 8)
                     ForEach([Page.layout, .studio, .profiles, .overrides, .automation]) { nav($0) }
                 }
             }.scrollIndicators(.automatic)
@@ -154,7 +163,7 @@ struct Dashboard: View {
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: page.icon).frame(width: 21).font(.system(size: 14))
-                Text(page.rawValue).fontWeight(active ? .semibold : .regular)
+                Text(page.title).fontWeight(active ? .semibold : .regular)
                 Spacer()
                 if page == .studio && deck.studio.isStreaming { Circle().fill(.red).frame(width: 7, height: 7) }
             }.foregroundStyle(active ? Color.white : Color.primary)
@@ -171,17 +180,26 @@ struct Confirmation: View {
     var body: some View {
         VStack(spacing: 16) {
             Image(systemName: "display").font(.system(size: 31)).foregroundStyle(Color.lagoon)
-            Text("Оставить изменения?").font(.title3.bold())
+            Text(L10n.text("Оставить изменения?", "Keep these changes?")).font(.title3.bold())
             if let label = deck.sceneLabel {
                 Text(label).font(.headline).lineLimit(2)
-                Text("Отмена остановит профиль. Принятые шаги сохранятся.").font(.caption).foregroundStyle(.secondary)
+                Text(
+                    L10n.text(
+                        "Отмена остановит профиль. Принятые шаги сохранятся.",
+                        "Reverting stops the profile. Changes you’ve already confirmed will stay in effect.")
+                ).font(.caption).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             }
-            Text("Возврат к предыдущим настройкам через \(deck.remaining) с")
-                .monospacedDigit().foregroundStyle(.secondary)
+            Text(
+                L10n.text(
+                    "Возврат к предыдущим настройкам через \(deck.remaining) с",
+                    "Reverting in \(deck.remaining) \(deck.remaining == 1 ? "second" : "seconds")")
+            )
+            .monospacedDigit().foregroundStyle(.secondary)
             HStack(spacing: 12) {
-                Button("Вернуть") { deck.finish(false) }.keyboardShortcut(.cancelAction)
-                Button("Оставить") { deck.finish(true) }.keyboardShortcut(.defaultAction).glassAction(prominent: true)
+                Button(L10n.text("Вернуть", "Revert")) { deck.finish(false) }.keyboardShortcut(.cancelAction)
+                Button(L10n.text("Оставить", "Keep Changes")) { deck.finish(true) }.keyboardShortcut(.defaultAction)
+                    .glassAction(prominent: true)
             }.controlSize(.large)
         }.padding(24).frame(width: 395).tint(.lagoon)
     }

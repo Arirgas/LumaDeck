@@ -70,7 +70,7 @@ public enum ToolProtocol {
                 "result",
                 [
                     "protocolVersion": version, "capabilities": ["tools": ["listChanged": false]],
-                    "serverInfo": ["name": "LumaDeck", "version": "0.5.0"],
+                    "serverInfo": ["name": "LumaDeck", "version": "0.6.0"],
                 ])
         case "ping": return encode("result", [:])
         case "tools/list": return encode("result", ["tools": tools])

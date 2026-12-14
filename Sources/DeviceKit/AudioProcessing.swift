@@ -1,9 +1,12 @@
+import LumaLanguage
 import Foundation
 import SignalBridge
 import SwiftUI
 
 struct StudioSound: Equatable, Codable {
-    static let centers = ["31", "63", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"]
+    static let centers = [31, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000].map { hz in
+        hz < 1000 ? "\(hz)" + L10n.text(" Гц", " Hz") : "\(hz / 1000)" + L10n.text(" кГц", " kHz")
+    }
     var bands = [Double](repeating: 0, count: 10)
     var gain = 0.0, left = 0.0, right = 0.0, width = 1.0, bass = 0.0
     var mono = false, swap = false, negativeL = false, negativeR = false
@@ -50,27 +53,36 @@ struct ProcessorView: View {
     private var sound: Binding<StudioSound> { $controller.settings.processing }
     private func slider(
         _ label: String, _ setting: WritableKeyPath<StudioSound, Double>, _ range: ClosedRange<Double>,
-        _ step: Double = 0.5, _ unit: String = "дБ", scale: Double = 1
+        _ step: Double = 0.5, _ unit: String = L10n.text("дБ", "dB"), scale: Double = 1
     ) -> some View {
         let binding = sound[dynamicMember: setting]
+        let separator = L10n.isEnglish && (unit == "%" || unit == ":1") ? "" : " "
         return HStack {
             Text(label).frame(width: 161, alignment: .leading)
             Slider(value: binding, in: range, step: step).accessibilityLabel(label)
-            Text((binding.wrappedValue * scale).formatted(.number.precision(.fractionLength(0...1))) + " " + unit)
-                .monospacedDigit().frame(width: 86, alignment: .trailing)
+            Text(
+                (binding.wrappedValue * scale).formatted(
+                    .number.locale(Locale(identifier: L10n.language)).precision(.fractionLength(0...1))) + separator
+                    + unit
+            )
+            .monospacedDigit().frame(width: 86, alignment: .trailing)
         }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            DisclosureGroup("Эквалайзер · 10 полос") {
+            DisclosureGroup(L10n.text("Эквалайзер · 10 полос", "10-Band Equalizer")) {
                 VStack(spacing: 7) {
                     HStack {
-                        Button("Ровно") { sound.bands.wrappedValue = Array(repeating: 0, count: 10) }
-                        Button("Диалоги") { sound.bands.wrappedValue = [-6, -4, -3, -1, 1, 2, 3, 2, 0, -1] }
-                        Button("Кино") { sound.bands.wrappedValue = [3, 2, 1, -1, -1, 0, 2, 2, 1, 0] }
+                        Button(L10n.text("Ровно", "Flat")) { sound.bands.wrappedValue = Array(repeating: 0, count: 10) }
+                        Button(L10n.text("Диалоги", "Dialogue")) {
+                            sound.bands.wrappedValue = [-6, -4, -3, -1, 1, 2, 3, 2, 0, -1]
+                        }
+                        Button(L10n.text("Кино", "Movies")) {
+                            sound.bands.wrappedValue = [3, 2, 1, -1, -1, 0, 2, 2, 1, 0]
+                        }
                         Spacer()
-                        Text("±12 дБ").foregroundStyle(.secondary)
+                        Text(L10n.text("±12 дБ", "±12 dB")).foregroundStyle(.secondary)
                     }
                     Canvas { ctx, size in
                         var path = Path()
@@ -87,56 +99,74 @@ struct ProcessorView: View {
                         .primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
                     ForEach(0..<10, id: \.self) { i in
                         HStack {
-                            Text(StudioSound.centers[i] + " Гц").monospacedDigit().frame(width: 63, alignment: .leading)
+                            Text(StudioSound.centers[i]).monospacedDigit().frame(width: 63, alignment: .leading)
                             Slider(value: sound.bands[i], in: -12...12, step: 0.5).accessibilityLabel(
-                                StudioSound.centers[i] + " Гц")
-                            Text(sound.bands[i].wrappedValue.formatted() + " дБ").monospacedDigit().frame(
+                                StudioSound.centers[i])
+                            Text(
+                                sound.bands[i].wrappedValue.formatted(.number.locale(Locale(identifier: L10n.language)))
+                                    + L10n.text(" дБ", " dB")
+                            ).monospacedDigit().frame(
                                 width: 68, alignment: .trailing)
                         }
                     }
                 }.padding(.top, 10)
             }
-            DisclosureGroup("Усиление, стерео и фильтры") {
+            DisclosureGroup(L10n.text("Усиление, стерео и фильтры", "Gain, Stereo & Filters")) {
                 VStack(alignment: .leading, spacing: 12) {
-                    slider("Усиление", \.gain, -24...12)
-                    slider("Левый канал", \.left, -24...6)
-                    slider("Правый канал", \.right, -24...6)
-                    slider("Ширина стерео", \.width, 0...2, 0.05, "%", scale: 100).disabled(sound.wrappedValue.mono)
+                    slider(L10n.text("Усиление", "Gain"), \.gain, -24...12)
+                    slider(L10n.text("Левый канал", "Left channel"), \.left, -24...6)
+                    slider(L10n.text("Правый канал", "Right channel"), \.right, -24...6)
+                    slider(L10n.text("Ширина стерео", "Stereo width"), \.width, 0...2, 0.05, "%", scale: 100).disabled(
+                        sound.wrappedValue.mono)
                     HStack {
-                        Toggle("Моно", isOn: sound.mono); Toggle("Поменять каналы", isOn: sound.swap)
+                        Toggle(L10n.text("Моно", "Mono"), isOn: sound.mono);
+                        Toggle(L10n.text("Поменять каналы", "Swap channels"), isOn: sound.swap)
                     }
                     HStack {
-                        Toggle("Инверсия слева", isOn: sound.negativeL);
-                        Toggle("Инверсия справа", isOn: sound.negativeR)
+                        Toggle(L10n.text("Инверсия слева", "Invert left channel"), isOn: sound.negativeL);
+                        Toggle(L10n.text("Инверсия справа", "Invert right channel"), isOn: sound.negativeR)
                     }
                     Divider()
-                    slider("Подъём баса", \.bass, 0...9)
-                    Toggle("Тонкомпенсация на малой громкости", isOn: sound.compensation)
-                    Toggle("Отсечь низкие частоты", isOn: sound.highPass)
-                    if sound.wrappedValue.highPass { slider("Частота среза", \.highHz, 20...1000, 5, "Гц") }
-                    Toggle("Отсечь высокие частоты", isOn: sound.lowPass)
-                    if sound.wrappedValue.lowPass { slider("Частота среза", \.lowHz, 1200...20000, 100, "Гц") }
+                    slider(L10n.text("Подъём баса", "Bass boost"), \.bass, 0...9)
+                    Toggle(
+                        L10n.text("Тонкомпенсация на малой громкости", "Compensate for low listening volume"),
+                        isOn: sound.compensation)
+                    Toggle(L10n.text("Отсечь низкие частоты", "High-pass filter"), isOn: sound.highPass)
+                    if sound.wrappedValue.highPass {
+                        slider(
+                            L10n.text("Частота среза", "Cutoff frequency"), \.highHz, 20...1000, 5,
+                            L10n.text("Гц", "Hz"))
+                    }
+                    Toggle(L10n.text("Отсечь высокие частоты", "Low-pass filter"), isOn: sound.lowPass)
+                    if sound.wrappedValue.lowPass {
+                        slider(
+                            L10n.text("Частота среза", "Cutoff frequency"), \.lowHz, 1200...20000, 100,
+                            L10n.text("Гц", "Hz"))
+                    }
                 }.padding(.top, 10)
             }
-            DisclosureGroup("Динамика и шумовой порог") {
+            DisclosureGroup(L10n.text("Динамика и шумовой порог", "Dynamics & Noise Gate")) {
                 VStack(alignment: .leading, spacing: 11) {
-                    Toggle("Компрессор", isOn: sound.compressor)
+                    Toggle(L10n.text("Компрессор", "Compressor"), isOn: sound.compressor)
                     if sound.wrappedValue.compressor {
-                        slider("Порог компрессии", \.threshold, -60...0)
-                        slider("Коэффициент", \.ratio, 1...20, 0.5, "к 1")
+                        slider(L10n.text("Порог компрессии", "Threshold"), \.threshold, -60...0)
+                        slider(L10n.text("Коэффициент", "Ratio"), \.ratio, 1...20, 0.5, L10n.text("к 1", ":1"))
                     }
-                    Toggle("Шумовой затвор", isOn: sound.gate)
-                    if sound.wrappedValue.gate { slider("Порог открытия", \.gateFloor, -90 ... -10) }
+                    Toggle(L10n.text("Шумовой затвор", "Noise gate"), isOn: sound.gate)
+                    if sound.wrappedValue.gate {
+                        slider(L10n.text("Порог открытия", "Gate threshold"), \.gateFloor, -90 ... -10)
+                    }
                     if sound.wrappedValue.compressor || sound.wrappedValue.gate {
-                        slider("Атака", \.attack, 1...200, 1, "мс")
-                        slider("Восстановление", \.release, 10...2000, 10, "мс")
+                        slider(L10n.text("Атака", "Attack"), \.attack, 1...200, 1, L10n.text("мс", "ms"))
+                        slider(L10n.text("Восстановление", "Release"), \.release, 10...2000, 10, L10n.text("мс", "ms"))
                     }
-                    Toggle("Мягкое ограничение пиков", isOn: sound.soft)
+                    Toggle(L10n.text("Мягкое ограничение пиков", "Soft peak limiting"), isOn: sound.soft)
                 }.padding(.top, 10)
             }
             HStack {
-                TextField("Название настройки звука", text: $draft).textFieldStyle(.roundedBorder)
-                Button("Сохранить") {
+                TextField(L10n.text("Название настройки звука", "Audio preset name"), text: $draft).textFieldStyle(
+                    .roundedBorder)
+                Button(L10n.text("Сохранить", "Save")) {
                     var list = presets
                     let current = controller.settings
                     list.append(
@@ -147,7 +177,7 @@ struct ProcessorView: View {
                     draft = ""
                 }.disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 if !presets.isEmpty {
-                    Menu("Пресеты") {
+                    Menu(L10n.text("Пресеты", "Presets")) {
                         ForEach(presets) { item in
                             Button(item.title) {
                                 var next = controller.settings
@@ -156,7 +186,7 @@ struct ProcessorView: View {
                                 controller.settings = next
                             }
                         }
-                        Menu("Удалить") {
+                        Menu(L10n.text("Удалить", "Delete")) {
                             ForEach(presets) { item in
                                 Button(item.title, role: .destructive) {
                                     saved = (try? JSONEncoder().encode(presets.filter { $0.id != item.id })) ?? saved

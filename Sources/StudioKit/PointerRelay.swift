@@ -1,5 +1,6 @@
 import AppKit
 import ScreenCaptureKit
+import LumaLanguage
 
 enum PointerHighlight: String, CaseIterable {
     case off = "Выключено", accent = "Системный", blue = "Синий", red = "Красный"
@@ -128,7 +129,9 @@ final class PointerRelay: ObservableObject {
         disable(clearHighlight: false)
         guard modes.contains(next), next != .disabled else { return }
         if next == .relay && !CGPreflightPostEventAccess() {
-            error = "Для передачи мыши дайте LumaDeck универсальный доступ и снова выберите режим."
+            error = L10n.text(
+                "Для передачи мыши дайте LumaDeck универсальный доступ и снова выберите режим.",
+                "Allow LumaDeck in the Accessibility settings, then select the pointer mode again.")
             return
         }
         if next == .exclude {
@@ -243,7 +246,12 @@ final class PointerRelay: ObservableObject {
         } else {
             guard let hit = windows.first(where: { $0.bounds.contains(point) }) else { return true }
             guard hit.pid != ownPID, selectedWindow == nil || selectedWindow?.id == hit.number else {
-                if down { error = "Исходная точка перекрыта другим окном. Откройте исходное окно и повторите." }
+                if down {
+                    error = L10n.text(
+                        "Исходная точка перекрыта другим окном. Откройте исходное окно и повторите.",
+                        "Another window is covering this part of the source. Bring the source window to the front and try again."
+                    )
+                }
                 return true
             }
             target = hit

@@ -1,3 +1,4 @@
+import LumaLanguage
 import AppKit
 import IOKit
 import MonitorBridge
@@ -22,8 +23,10 @@ struct SignalColor: Hashable {
     }
 
     var description: String {
-        let levels = range == 0 ? "полный" : "ограниченный"
-        return "\(Self.names[encoding] ?? "—") · \(bits) бит · \(levels)"
+        let levels = range == 0 ? L10n.text("полный", "full range") : L10n.text("ограниченный", "limited range")
+        return L10n.text(
+            "\(Self.names[encoding] ?? "—") · \(bits) бит · \(levels)",
+            "\(Self.names[encoding] ?? "—") · \(bits)-bit · \(levels)")
     }
 
     var transfer: String { Self.gamma[eotf] ?? "—" }
@@ -117,8 +120,8 @@ enum FrameSetting: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .dither: return "Временной дизеринг GPU"
-        case .uniformity: return "Коррекция равномерности панели"
+        case .dither: return L10n.text("Временной дизеринг GPU", "GPU Temporal Dithering")
+        case .uniformity: return L10n.text("Коррекция равномерности панели", "Panel Uniformity Correction")
         }
     }
 
@@ -256,7 +259,10 @@ struct SignalInfo {
             let result = IORegistryEntrySetCFProperty(
                 node, setting.rawValue as CFString, value ? kCFBooleanTrue : kCFBooleanFalse)
             guard result == 0 else {
-                throw OverrideError(String(format: "Драйвер отклонил запрос (0x%08X).", result))
+                throw OverrideError(
+                    String(
+                        format: L10n.text(
+                            "Драйвер отклонил запрос (0x%08X).", "The driver rejected the request (0x%08X)."), result))
             }
         }
     }
@@ -299,7 +305,8 @@ extension MonitorControl {
         let device = try OverrideDevice(id)
         try device.requireCurrent()
         guard var info = SignalInfo.read(for: device) else {
-            throw OverrideError("Драйвер не передал данные о сигнале.")
+            throw OverrideError(
+                L10n.text("Драйвер не передал данные о сигнале.", "The driver didn’t report any signal information."))
         }
         if !device.builtin, info.link == nil, let bytes = DetachedSignal.request(id) {
             try device.requireCurrent()

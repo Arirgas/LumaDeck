@@ -18,6 +18,7 @@ NS_ASSUME_NONNULL_BEGIN
                                serial:(uint32_t)serial
                       additionalModes:(NSArray<NSArray<NSNumber *> *> *)additionalModes
                              diagonal:(double)diagonal
+                              english:(BOOL)english
                                 error:(NSError **)error;
 @end
 NS_ASSUME_NONNULL_END

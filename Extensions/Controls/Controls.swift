@@ -32,42 +32,42 @@ private extension SectionControl {
             }
         }
         .displayName(title)
-        .description("Открыть раздел LumaDeck.")
+        .description("Open a section of LumaDeck.")
     }
 }
 
 private struct OverviewControl: SectionControl {
     let destination = LumaDestination.overview
-    let title: LocalizedStringResource = "Дисплеи"
+    let title: LocalizedStringResource = "Displays"
     let icon = "display"
 }
 
 private struct LightControl: SectionControl {
     let destination = LumaDestination.light
-    let title: LocalizedStringResource = "Свет и цвет"
+    let title: LocalizedStringResource = "Brightness & Color"
     let icon = "sun.max.fill"
 }
 
 private struct ModeControl: SectionControl {
     let destination = LumaDestination.modes
-    let title: LocalizedStringResource = "Разрешение"
+    let title: LocalizedStringResource = "Resolution"
     let icon = "rectangle.expand.vertical"
 }
 
 private struct ProfileControl: SectionControl {
     let destination = LumaDestination.profiles
-    let title: LocalizedStringResource = "Профили"
+    let title: LocalizedStringResource = "Profiles"
     let icon = "square.stack.3d.up"
 }
 
 private struct RemoteControl: SectionControl {
     let destination = LumaDestination.remote
-    let title: LocalizedStringResource = "Пульт ТВ"
+    let title: LocalizedStringResource = "TV Remote"
     let icon = "tv"
 }
 
 private struct SoundControl: SectionControl {
     let destination = LumaDestination.sound
-    let title: LocalizedStringResource = "Звук"
+    let title: LocalizedStringResource = "Audio"
     let icon = "speaker.wave.2.fill"
 }

@@ -1,7 +1,15 @@
+import LumaLanguage
 import Foundation
 
 public enum ValueLink: String, Codable, CaseIterable, Sendable {
     case separate = "Отдельно", level = "Значение", delta = "Изменение"
+    public var title: String {
+        switch self {
+        case .separate: return L10n.text(rawValue, "Independent")
+        case .level: return L10n.text(rawValue, "Match")
+        case .delta: return L10n.text(rawValue, "Relative")
+        }
+    }
     public func matched(
         from old: Double, to next: Double, range: ClosedRange<Double>, current: Double, limits: ClosedRange<Double>,
         normalized: Bool = true

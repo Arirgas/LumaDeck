@@ -1,4 +1,5 @@
 import CoreImage
+import LumaLanguage
 
 /// Fractional trims are measured in the user's top-left coordinate system.
 /// Return a pixel-aligned rectangle in Core Image's bottom-left coordinates.
@@ -37,7 +38,7 @@ struct FrameMargins: Equatable, Codable {
 enum FrameGrid: Int, CaseIterable, Codable {
     case none = 0, thirds = 3, fifths = 5, tenths = 10
 
-    var title: String { self == .none ? "Нет" : "\(rawValue) × \(rawValue)" }
+    var title: String { self == .none ? L10n.text("Нет", "Off") : "\(rawValue) × \(rawValue)" }
 
     /// Build a small number of unscaled, one-pixel guides in output space.
     func overlay(on image: CIImage, rect: CGRect) -> CIImage {

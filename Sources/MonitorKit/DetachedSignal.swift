@@ -1,3 +1,4 @@
+import LumaLanguage
 import AppKit
 import MonitorBridge
 
@@ -5,7 +6,10 @@ import MonitorBridge
 /// handle, generation or mode ID and cannot be passed to a write transaction.
 struct DetachedSignal {
     static let notice =
-        "Формат проверен в отдельном процессе. Для изменения нажмите «Перечитать». Если данные не обновятся, перезапустите LumaDeck."
+        L10n.text(
+            "Формат проверен в отдельном процессе. Для изменения нажмите «Перечитать». Если данные не обновятся, перезапустите LumaDeck.",
+            "A separate process verified this format. Click Refresh before making changes. If the readings don’t update, restart LumaDeck."
+        )
     let current: SignalColor
     let detected: [SignalColor]
     let variable: Bool
@@ -94,7 +98,10 @@ extension MonitorControl {
         let device = try OverrideDevice(id)
         try device.requireCurrent()
         guard !device.builtin, let info = SignalInfo.read(for: device), info.link != nil else {
-            throw OverrideError("Свежий процесс не подтвердил параметры линии.")
+            throw OverrideError(
+                L10n.text(
+                    "Свежий процесс не подтвердил параметры линии.",
+                    "A separate process couldn’t confirm the current signal settings."))
         }
         return try info.report()
     }

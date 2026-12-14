@@ -1,3 +1,4 @@
+import LumaLanguage
 import Foundation
 
 enum DDCError: LocalizedError, Equatable {
@@ -6,21 +7,44 @@ enum DDCError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .offline: return "Дисплей отключён. Повторите поиск после подключения."
-        case .internalPanel: return "Для встроенного экрана DDC/CI не требуется."
+        case .offline:
+            return L10n.text(
+                "Дисплей отключён. Повторите поиск после подключения.",
+                "The display is disconnected. Reconnect it and try again.")
+        case .internalPanel:
+            return L10n.text("Для встроенного экрана DDC/CI не требуется.", "The built-in display doesn’t need DDC/CI.")
         case .noChannel:
             return
-                "Не удалось связать этот дисплей с каналом DDC/CI. Проверьте подключение и поддержку DDC/CI на мониторе."
+                L10n.text(
+                    "Не удалось связать этот дисплей с каналом DDC/CI. Проверьте подключение и поддержку DDC/CI на мониторе.",
+                    "Couldn’t find the DDC/CI channel for this display. Check the connection and make sure the monitor supports DDC/CI."
+                )
         case .ambiguous:
             return
-                "Есть несколько одинаковых мониторов без уникальных идентификаторов. Подключите нужный монитор отдельно."
-        case .invalidEDID: return "Контрольная сумма базового блока EDID неверна. Управление отключено."
-        case .noReply: return "Монитор не ответил. Включите DDC/CI в его меню и проверьте кабель или переходник."
-        case .unsupported: return "Монитор не поддерживает эту команду."
-        case .badFrame: return "Не удалось проверить ответ монитора."
-        case .invalidValue: return "Значение вне допустимого диапазона."
-        case .unconfirmed: return "Монитор не подтвердил изменение. Обновите показания."
-        case .unknownFeature: return "Неизвестная или недоступная для записи команда VCP."
+                L10n.text(
+                    "Есть несколько одинаковых мониторов без уникальных идентификаторов. Подключите нужный монитор отдельно.",
+                    "Several identical monitors share the same identifier. Connect only the monitor you want to control."
+                )
+        case .invalidEDID:
+            return L10n.text(
+                "Контрольная сумма базового блока EDID неверна. Управление отключено.",
+                "The EDID base block has an invalid checksum. Monitor controls are disabled.")
+        case .noReply:
+            return L10n.text(
+                "Монитор не ответил. Включите DDC/CI в его меню и проверьте кабель или переходник.",
+                "The monitor didn’t respond. Turn on DDC/CI in its menu and check the cable or adapter.")
+        case .unsupported:
+            return L10n.text("Монитор не поддерживает эту команду.", "This monitor doesn’t support that command.")
+        case .badFrame:
+            return L10n.text("Не удалось проверить ответ монитора.", "Couldn’t verify the monitor’s response.")
+        case .invalidValue: return L10n.text("Значение вне допустимого диапазона.", "The value is out of range.")
+        case .unconfirmed:
+            return L10n.text(
+                "Монитор не подтвердил изменение. Обновите показания.",
+                "The monitor didn’t confirm the change. Refresh the readings.")
+        case .unknownFeature:
+            return L10n.text(
+                "Неизвестная или недоступная для записи команда VCP.", "This VCP code is unknown or read-only.")
         }
     }
 }
@@ -144,46 +168,46 @@ enum VCP: UInt8, CaseIterable {
 
     var label: String {
         switch self {
-        case .brightness: return "Яркость"
-        case .contrast: return "Контрастность"
-        case .volume: return "Громкость"
-        case .mute: return "Без звука"
-        case .input: return "Видеовход"
-        case .power: return "Питание"
-        case .redGain: return "Усиление R"
-        case .greenGain: return "Усиление G"
-        case .blueGain: return "Усиление B"
-        case .sharpness: return "Резкость"
-        case .saturation: return "Насыщенность"
-        case .hue: return "Оттенок"
-        case .redBlack: return "Уровень чёрного R"
-        case .greenBlack: return "Уровень чёрного G"
-        case .blueBlack: return "Уровень чёрного B"
-        case .tvSharpness: return "ТВ · резкость"
-        case .tvContrast: return "ТВ · контраст"
-        case .tvBlack: return "ТВ · чёрный"
-        case .redSaturation: return "Насыщенность R"
-        case .yellowSaturation: return "Насыщенность Y"
-        case .greenSaturation: return "Насыщенность G"
-        case .cyanSaturation: return "Насыщенность C"
-        case .blueSaturation: return "Насыщенность B"
-        case .magentaSaturation: return "Насыщенность M"
-        case .redHue: return "Оттенок R"
-        case .yellowHue: return "Оттенок Y"
-        case .greenHue: return "Оттенок G"
-        case .cyanHue: return "Оттенок C"
-        case .blueHue: return "Оттенок B"
-        case .magentaHue: return "Оттенок M"
+        case .brightness: return L10n.text("Яркость", "Brightness")
+        case .contrast: return L10n.text("Контрастность", "Contrast")
+        case .volume: return L10n.text("Громкость", "Volume")
+        case .mute: return L10n.text("Без звука", "Mute")
+        case .input: return L10n.text("Видеовход", "Video Input")
+        case .power: return L10n.text("Питание", "Power")
+        case .redGain: return L10n.text("Усиление R", "Red Gain")
+        case .greenGain: return L10n.text("Усиление G", "Green Gain")
+        case .blueGain: return L10n.text("Усиление B", "Blue Gain")
+        case .sharpness: return L10n.text("Резкость", "Sharpness")
+        case .saturation: return L10n.text("Насыщенность", "Saturation")
+        case .hue: return L10n.text("Оттенок", "Hue")
+        case .redBlack: return L10n.text("Уровень чёрного R", "Black Level (Red)")
+        case .greenBlack: return L10n.text("Уровень чёрного G", "Black Level (Green)")
+        case .blueBlack: return L10n.text("Уровень чёрного B", "Black Level (Blue)")
+        case .tvSharpness: return L10n.text("ТВ · резкость", "TV Sharpness")
+        case .tvContrast: return L10n.text("ТВ · контраст", "TV Contrast")
+        case .tvBlack: return L10n.text("ТВ · чёрный", "TV Black Level")
+        case .redSaturation: return L10n.text("Насыщенность R", "Red Saturation")
+        case .yellowSaturation: return L10n.text("Насыщенность Y", "Yellow Saturation")
+        case .greenSaturation: return L10n.text("Насыщенность G", "Green Saturation")
+        case .cyanSaturation: return L10n.text("Насыщенность C", "Cyan Saturation")
+        case .blueSaturation: return L10n.text("Насыщенность B", "Blue Saturation")
+        case .magentaSaturation: return L10n.text("Насыщенность M", "Magenta Saturation")
+        case .redHue: return L10n.text("Оттенок R", "Red Hue")
+        case .yellowHue: return L10n.text("Оттенок Y", "Yellow Hue")
+        case .greenHue: return L10n.text("Оттенок G", "Green Hue")
+        case .cyanHue: return L10n.text("Оттенок C", "Cyan Hue")
+        case .blueHue: return L10n.text("Оттенок B", "Blue Hue")
+        case .magentaHue: return L10n.text("Оттенок M", "Magenta Hue")
         }
     }
 
     static func powerName(_ code: UInt16) -> String {
         switch code {
-        case 1: return "Включено"
-        case 2: return "Ожидание"
-        case 3: return "Сон"
-        case 4: return "Выключено"
-        default: return "Неизвестно"
+        case 1: return L10n.text("Включено", "On")
+        case 2: return L10n.text("Ожидание", "Standby")
+        case 3: return L10n.text("Сон", "Sleep")
+        case 4: return L10n.text("Выключено", "Off")
+        default: return L10n.text("Неизвестно", "Unknown")
         }
     }
 
@@ -193,7 +217,7 @@ enum VCP: UInt8, CaseIterable {
         case 0x03, 0x04: return "DVI \(code - 2)"
         case 0x0f, 0x10: return "DisplayPort \(code - 14)"
         case 0x11, 0x12: return "HDMI \(code - 16)"
-        default: return String(format: "Вход 0x%02X", code)
+        default: return String(format: L10n.text("Вход 0x%02X", "Input 0x%02X"), code)
         }
     }
 }

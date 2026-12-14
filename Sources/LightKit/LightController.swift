@@ -1,3 +1,4 @@
+import LumaLanguage
 import AppKit
 import Combine
 import Metal
@@ -40,7 +41,9 @@ private final class ScreenLight {
                 if settings.brightness <= minimum, abs(level - minimum) <= 0.01 { return }
                 if level < minimum {
                     minimum = 0
-                    message = "Порог подсветки отключён после внешнего изменения яркости."
+                    message = L10n.text(
+                        "Порог подсветки отключён после внешнего изменения яркости.",
+                        "The minimum backlight setting was turned off because brightness changed outside LumaDeck.")
                 }
             }
             settings.brightness = level
@@ -79,7 +82,8 @@ private final class ScreenLight {
         let before = max(settings.brightness, minimum)
         let after = max(0.01, settings.brightness, value)
         if abs(before - after) > 0.0001, PanelBrightness.shared?.set(after, for: id) != true {
-            message = "Не удалось изменить нижний порог подсветки."
+            message = L10n.text(
+                "Не удалось изменить нижний порог подсветки.", "Couldn’t change the minimum backlight level.")
             return
         }
         message = nil
@@ -95,12 +99,16 @@ private final class ScreenLight {
             let target = max(minimum, next.brightness)
             if target != max(minimum, settings.brightness), PanelBrightness.shared?.set(target, for: id) != true {
                 next.brightness = settings.brightness
-                message = "Не удалось изменить яркость панели. Попробуйте дополнительное затемнение."
+                message = L10n.text(
+                    "Не удалось изменить яркость панели. Попробуйте дополнительное затемнение.",
+                    "Couldn’t change the display’s brightness. Try increasing Dimming.")
             }
         }
         if next.boost > 1, !allowBoost {
             next.boost = 1
-            message = "Усиление недоступно для этого экрана или режима."
+            message = L10n.text(
+                "Усиление недоступно для этого экрана или режима.",
+                "Brightness boost is unavailable for this display or mode.")
         }
         settings = next
         syncShade(screen)
@@ -115,19 +123,23 @@ private final class ScreenLight {
     func updateBoost(on screen: NSScreen, force: Bool = false) {
         guard settings.boost > 1 else { return }
         guard ![.serious, .critical].contains(ProcessInfo.processInfo.thermalState) else {
-            disableBoost("Усиление приостановлено из-за нагрева Mac.")
+            disableBoost(
+                L10n.text(
+                    "Усиление приостановлено из-за нагрева Mac.",
+                    "Brightness boost paused because your Mac is too warm."))
             return
         }
         if marker == nil { marker = HeadroomRequest(screen: screen) }
         if ScreenshotPause.shared.paused { return }
         guard marker?.present(on: screen) == true else {
-            disableBoost("Metal не смог запустить усиление.")
+            disableBoost(L10n.text("Metal не смог запустить усиление.", "Metal couldn’t start brightness boost."))
             return
         }
         let gain = min(settings.boost, max(1, Double(screen.maximumExtendedDynamicRangeColorComponentValue)))
         warmupFrames = gain <= 1.001 ? warmupFrames + 1 : 0
         if warmupFrames > 25 {
-            disableBoost("Сейчас у дисплея нет запаса яркости EDR.")
+            disableBoost(
+                L10n.text("Сейчас у дисплея нет запаса яркости EDR.", "This display has no EDR headroom right now."))
             return
         }
         // Avoid rewriting the table on every frame or for tiny headroom fluctuations.
@@ -145,13 +157,15 @@ private final class ScreenLight {
         guard standby, settings.boost == 1, !ScreenshotPause.shared.paused else { return }
         guard ![.serious, .critical].contains(ProcessInfo.processInfo.thermalState) else {
             prepare(false)
-            message = "Готовность EDR отключена из-за нагрева."
+            message = L10n.text(
+                "Готовность EDR отключена из-за нагрева.",
+                "Keep EDR Ready was turned off because your Mac is too warm.")
             return
         }
         if marker == nil { marker = HeadroomRequest(screen: screen) }
         if marker?.present(on: screen) != true {
             prepare(false)
-            message = "Metal не подтвердил готовность EDR."
+            message = L10n.text("Metal не подтвердил готовность EDR.", "Metal couldn’t confirm that EDR is ready.")
         }
     }
 
@@ -177,14 +191,21 @@ private final class ScreenLight {
             settings = settings.clearingColor()
             lastGain = 1
             if (error as? TableSession.Failure) == .replaced {
-                message = "Другая программа или macOS изменила цвет. Коррекция LumaDeck отключена."
+                message = L10n.text(
+                    "Другая программа или macOS изменила цвет. Коррекция LumaDeck отключена.",
+                    "macOS or another app changed the colors. LumaDeck turned off color adjustments.")
                 return
             }
             do {
                 try table.restore()
-                message = "Дисплей не принял коррекцию цвета или усиление. Проверьте профиль и режим HDR."
+                message = L10n.text(
+                    "Дисплей не принял коррекцию цвета или усиление. Проверьте профиль и режим HDR.",
+                    "The display rejected color adjustments or brightness boost. Check the color profile and HDR settings."
+                )
             } catch {
-                message = "Не удалось восстановить цвета. Снова выберите профиль экрана в настройках macOS."
+                message = L10n.text(
+                    "Не удалось восстановить цвета. Снова выберите профиль экрана в настройках macOS.",
+                    "Couldn’t restore the colors. Select the display’s color profile again in System Settings.")
             }
         }
     }

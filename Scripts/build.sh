@@ -25,6 +25,10 @@ bin="$(swift build --show-bin-path "${params[@]}")"
 cp "$bin/LumaDeck" "$app/Contents/MacOS/LumaDeck"
 cp Resources/Info.plist "$app/Contents/"
 cp LICENSE "$resources/"
+for lang in en ru; do
+    plutil -lint "Resources/$lang.lproj/"*.strings
+    ditto "Resources/$lang.lproj" "$resources/$lang.lproj"
+done
 swift Scripts/icon.swift "$stage/AppIcon.iconset"
 iconutil -c icns "$stage/AppIcon.iconset" -o "$resources/AppIcon.icns"
 if [[ -d "$bin/Metadata.appintents" ]]; then

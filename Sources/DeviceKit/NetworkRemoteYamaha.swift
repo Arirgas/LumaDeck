@@ -1,8 +1,11 @@
+import LumaLanguage
 import Foundation
 
 enum YamahaID: String, CaseIterable {
     case main, zone2, zone3, zone4
-    var title: String { self == .main ? "Основная" : "Зона " + rawValue.suffix(1) }
+    var title: String {
+        self == .main ? L10n.text("Основная", "Main") : L10n.text("Зона ", "Zone ") + rawValue.suffix(1)
+    }
 }
 
 enum YamahaAction: Equatable {
@@ -10,12 +13,12 @@ enum YamahaAction: Equatable {
 
     var title: String {
         switch self {
-        case .read: return "Проверить"
-        case .scene(let number): return "Сцена \(number)"
-        case .program(let name): return "Программа «\(name)»"
-        case .input(let name): return "Вход «\(name)»"
-        case .key(.standby): return "Перейти в ожидание"
-        case .key(.wake): return "Включить зону"
+        case .read: return L10n.text("Проверить", "Check")
+        case .scene(let number): return L10n.text("Сцена \(number)", "Scene \(number)")
+        case .program(let name): return L10n.text("Программа «\(name)»", "Sound program “\(name)”")
+        case .input(let name): return L10n.text("Вход «\(name)»", "Input “\(name)”")
+        case .key(.standby): return L10n.text("Перейти в ожидание", "Enter Standby")
+        case .key(.wake): return L10n.text("Включить зону", "Turn Zone On")
         case .key(let command): return command.title
         }
     }
@@ -37,12 +40,18 @@ struct YamahaZone {
     let programs: [String]
 
     func request(_ action: YamahaAction, target: RemoteAddress, muted: Bool?) throws -> URLRequest {
-        guard target.kind == .musicCast else { throw DeviceIssue("Нужен адрес Yamaha MusicCast.") }
+        guard target.kind == .musicCast else {
+            throw DeviceIssue(
+                L10n.text("Нужен адрес Yamaha MusicCast.", "Enter the address of a Yamaha MusicCast receiver."))
+        }
         let path = YamahaReceiver.base + id.rawValue + "/"
         switch action {
         case .read: return try target.http(.check, zone: id)
         case .key(let button) where buttons.contains(button):
-            if button == .mute && muted == nil { throw DeviceIssue("Нет данных о состоянии звука.") }
+            if button == .mute && muted == nil {
+                throw DeviceIssue(
+                    L10n.text("Нет данных о состоянии звука.", "The device didn’t report its mute status."))
+            }
             return try target.http(button, muted: muted.map { !$0 }, zone: id)
         case .input(let value) where inputs.contains(value):
             return try target.request(path + "setInput", query: [.init(name: "input", value: value)])
@@ -50,7 +59,11 @@ struct YamahaZone {
             return try target.request(path + "recallScene", query: [.init(name: "num", value: String(number))])
         case .program(let name) where programs.contains(name):
             return try target.request(path + "setSoundProgram", query: [.init(name: "program", value: name)])
-        default: throw DeviceIssue("Эта команда недоступна в выбранной зоне. Обновите список.")
+        default:
+            throw DeviceIssue(
+                L10n.text(
+                    "Эта команда недоступна в выбранной зоне. Обновите список.",
+                    "This command isn’t available in the selected zone. Refresh the list."))
         }
     }
 }
@@ -81,8 +94,11 @@ enum YamahaReceiver {
         guard let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
             let raw = body["response_code"] as? NSNumber, CFGetTypeID(raw) != CFBooleanGetTypeID(),
             let code = body["response_code"] as? Int
-        else { throw DeviceIssue("Некорректный ответ MusicCast.") }
-        guard code == 0 else { throw DeviceIssue("MusicCast отклонил запрос (код \(code)).") }
+        else { throw DeviceIssue(L10n.text("Некорректный ответ MusicCast.", "Invalid response from MusicCast.")) }
+        guard code == 0 else {
+            throw DeviceIssue(
+                L10n.text("MusicCast отклонил запрос (код \(code)).", "MusicCast rejected the request (code \(code))."))
+        }
         return body
     }
 
@@ -108,21 +124,28 @@ enum YamahaReceiver {
                 id: id, buttons: keys, inputs: names(item["input_list"]), scenes: scenes,
                 programs: flags.contains("sound_program") ? names(item["sound_program_list"]) : [])
         }
-        guard !zones.isEmpty else { throw DeviceIssue("Ресивер не сообщил доступные зоны MusicCast.") }
+        guard !zones.isEmpty else {
+            throw DeviceIssue(
+                L10n.text(
+                    "Ресивер не сообщил доступные зоны MusicCast.",
+                    "The receiver didn’t report any available MusicCast zones."))
+        }
         return zones
     }
 
     static func status(_ body: [String: Any]) -> String {
         var fields = [String]()
         if let power = body["power"] as? String {
-            if power == "on" { fields.append("Включено") }
-            if power == "standby" { fields.append("Ожидание") }
+            if power == "on" { fields.append(L10n.text("Включено", "On")) }
+            if power == "standby" { fields.append(L10n.text("Ожидание", "Standby")) }
         }
-        if let input = body["input"] as? String, identifier(input) { fields.append("Вход " + input) }
+        if let input = body["input"] as? String, identifier(input) {
+            fields.append(L10n.text("Вход ", "Input ") + input)
+        }
         if let program = body["sound_program"] as? String, identifier(program) { fields.append(program) }
-        if let volume = body["volume"] as? Int { fields.append("Громкость \(volume)") }
-        if body["mute"] as? Bool == true { fields.append("Без звука") }
-        return fields.isEmpty ? "На связи" : fields.joined(separator: " · ")
+        if let volume = body["volume"] as? Int { fields.append(L10n.text("Громкость \(volume)", "Volume \(volume)")) }
+        if body["mute"] as? Bool == true { fields.append(L10n.text("Без звука", "Muted")) }
+        return fields.isEmpty ? L10n.text("На связи", "Connected") : fields.joined(separator: " · ")
     }
 
     // Only the selected, manually entered endpoint is queried. Re-read the
@@ -131,11 +154,14 @@ enum YamahaReceiver {
         target: RemoteAddress, zone: YamahaID, action: YamahaAction,
         fetch: (URLRequest) async throws -> Data
     ) async throws -> YamahaState {
-        guard target.kind == .musicCast else { throw DeviceIssue("Нужен адрес Yamaha MusicCast.") }
+        guard target.kind == .musicCast else {
+            throw DeviceIssue(
+                L10n.text("Нужен адрес Yamaha MusicCast.", "Enter the address of a Yamaha MusicCast receiver."))
+        }
         try Task.checkCancellation()
         let zones = try features(try await fetch(target.request(base + "system/getFeatures")))
         guard let selected = zones.first(where: { $0.id == zone }) else {
-            throw DeviceIssue("Выбранная зона недоступна.")
+            throw DeviceIssue(L10n.text("Выбранная зона недоступна.", "The selected zone is unavailable."))
         }
         let check = try selected.request(.read, target: target, muted: nil)
         try Task.checkCancellation()
@@ -147,12 +173,17 @@ enum YamahaReceiver {
         try Task.checkCancellation()
         do {
             let after = try response(try await fetch(check))
-            return YamahaState(zones: zones, current: selected, status: status(after), notice: "Ресивер принял запрос.")
+            return YamahaState(
+                zones: zones, current: selected, status: status(after),
+                notice: L10n.text("Ресивер принял запрос.", "The receiver accepted the request."))
         } catch {
             try Task.checkCancellation()
             return YamahaState(
-                zones: zones, current: selected, status: "Состояние не подтверждено.",
-                notice: "Ресивер принял запрос, повторное чтение недоступно.")
+                zones: zones, current: selected,
+                status: L10n.text("Состояние не подтверждено.", "Couldn’t confirm the receiver’s status."),
+                notice: L10n.text(
+                    "Ресивер принял запрос, повторное чтение недоступно.",
+                    "The receiver accepted the request, but LumaDeck couldn’t read the updated status."))
         }
     }
 }
@@ -164,7 +195,8 @@ extension NetworkRemote {
         }
     }
 
-    private func transmitYamaha(target: RemoteAddress, zone: YamahaID, action: YamahaAction) async throws -> YamahaState {
+    private func transmitYamaha(target: RemoteAddress, zone: YamahaID, action: YamahaAction) async throws -> YamahaState
+    {
         try Task.checkCancellation()
         let session = URLSession(configuration: Self.configuration(), delegate: self, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
@@ -174,7 +206,10 @@ extension NetworkRemote {
                     try await Self.fetch($0, session)
                 }
             } catch let issue as DeviceIssue { throw issue } catch {
-                throw DeviceIssue("Нет ответа Yamaha. Проверьте адрес и доступ к локальной сети.")
+                throw DeviceIssue(
+                    L10n.text(
+                        "Нет ответа Yamaha. Проверьте адрес и доступ к локальной сети.",
+                        "No response from Yamaha. Check the address and local network access."))
             }
         } onCancel: {
             // Invalidate only on exit. A concurrently invalidated session

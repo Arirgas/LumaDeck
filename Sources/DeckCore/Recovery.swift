@@ -1,3 +1,4 @@
+import LumaLanguage
 import AppKit
 
 /// A mode preview owns one mode. Layout and mirroring previews can also move
@@ -13,7 +14,10 @@ public struct DisplayRollback {
         guard !original.isEmpty, Set(original.map(\.key)).count == original.count,
             arrange || (Set(original.map(\.key)) == keys && original.allSatisfy({ $0.mode != nil }))
         else {
-            throw DisplayError("Не удалось однозначно определить исходные настройки дисплеев.")
+            throw DisplayError(
+                L10n.text(
+                    "Не удалось однозначно определить исходные настройки дисплеев.",
+                    "Couldn’t identify the original display settings."))
         }
         saved = original
     }
@@ -23,7 +27,12 @@ public struct DisplayRollback {
         // A newly attached display can have the same UUID as a previous
         // display. Never guess which of two identical devices to configure.
         var items = saved.filter { counts[$0.key]?.count == 1 }
-        guard !items.isEmpty else { throw DisplayError("Исходные дисплеи недоступны для возврата настроек.") }
+        guard !items.isEmpty else {
+            throw DisplayError(
+                L10n.text(
+                    "Исходные дисплеи недоступны для возврата настроек.",
+                    "The original displays are unavailable. Their settings can’t be restored."))
+        }
         let present = Set(items.map(\.key))
         // Pick an independent anchor before promoting any orphaned mirrors.
         // The latter can share the previous main display's (0, 0) origin.
@@ -67,7 +76,10 @@ public struct DisplayRollback {
             try Changes.apply(items, screens: live, preview: false, arrange: arrange)
         }
         if incomplete {
-            throw DisplayError("Удалось вернуть только часть настроек. Проверьте подключения и режимы дисплеев.")
+            throw DisplayError(
+                L10n.text(
+                    "Удалось вернуть только часть настроек. Проверьте подключения и режимы дисплеев.",
+                    "Only some settings could be restored. Check the display connections and modes."))
         }
     }
 }
@@ -79,14 +91,19 @@ public enum DisplaySafety {
         guard !key.hasPrefix("display-"), current == key,
             online.filter({ $0 == key }).count == 1
         else {
-            throw DisplayError("Дисплей отключён или изменился. Обновите список и повторите действие.")
+            throw DisplayError(
+                L10n.text(
+                    "Дисплей отключён или изменился. Обновите список и повторите действие.",
+                    "The display has changed or disconnected. Refresh the list and try again."))
         }
     }
 
     @MainActor public static func checked(_ screen: Screen, in live: [Screen]) throws -> Screen {
         let match = live.first { $0.id == screen.id }
         try validate(key: screen.key, current: match?.key, online: live.map(\.key))
-        guard let match, screen.isCurrent else { throw DisplayError("Дисплей был отключён.") }
+        guard let match, screen.isCurrent else {
+            throw DisplayError(L10n.text("Дисплей был отключён.", "The display was disconnected."))
+        }
         return match
     }
 

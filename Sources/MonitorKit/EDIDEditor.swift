@@ -1,3 +1,4 @@
+import LumaLanguage
 import Foundation
 
 enum EDIDEditor {
@@ -17,11 +18,18 @@ enum EDIDEditor {
     }
 
     static func parse(_ text: String) throws -> Data {
-        guard text.utf8.count <= 8192 else { throw OverrideError("Слишком длинная строка EDID.") }
+        guard text.utf8.count <= 8192 else {
+            throw OverrideError(L10n.text("Слишком длинная строка EDID.", "The EDID string is too long."))
+        }
         let digits = text.filter { !$0.isWhitespace }
         guard !digits.isEmpty, digits.count <= 2048, digits.count % 256 == 0,
             digits.utf8.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) })
-        else { throw OverrideError("Введите от 1 до 8 полных блоков по 128 байт в шестнадцатеричном виде.") }
+        else {
+            throw OverrideError(
+                L10n.text(
+                    "Введите от 1 до 8 полных блоков по 128 байт в шестнадцатеричном виде.",
+                    "Enter 1 to 8 complete 128-byte blocks in hexadecimal."))
+        }
         var result = Data()
         var i = digits.startIndex
         while i < digits.endIndex {
@@ -44,18 +52,27 @@ enum EDIDEditor {
 
     static func validate(_ data: Data, original: Data? = nil) throws {
         guard let parsed = EDID(data: data), data.count <= 1024, parsed.validBase && parsed.validExtensions else {
-            throw OverrideError("Проверьте заголовок, число блоков и контрольные суммы EDID.")
+            throw OverrideError(
+                L10n.text(
+                    "Проверьте заголовок, число блоков и контрольные суммы EDID.",
+                    "Check the EDID header, block count, and checksums."))
         }
         let bytes = [UInt8](data)
         guard bytes[18] == 1, (3...4).contains(bytes[19]), bytes[20] & 0x80 != 0, parsed.id.vendor > 0 else {
-            throw OverrideError("Поддерживаются цифровые дисплеи с EDID 1.3 или 1.4.")
+            throw OverrideError(
+                L10n.text(
+                    "Поддерживаются цифровые дисплеи с EDID 1.3 или 1.4.",
+                    "Digital displays with EDID 1.3 or 1.4 are supported."))
         }
         if let original {
             guard let baseline = EDID(data: original), baseline.validBase, baseline.validExtensions,
                 baseline.id == parsed.id, baseline.serialLabel == parsed.serialLabel,
                 Array(original.prefix(18)) == Array(bytes.prefix(18))
             else {
-                throw OverrideError("Производитель, модель, серийный номер и дата должны совпадать с исходным EDID.")
+                throw OverrideError(
+                    L10n.text(
+                        "Производитель, модель, серийный номер и дата должны совпадать с исходным EDID.",
+                        "The manufacturer, model, serial number, and date must match the original EDID."))
             }
         }
         for start in stride(from: 128, to: bytes.count, by: 128) where bytes[start] == 2 {
@@ -66,12 +83,18 @@ enum EDIDEditor {
     private static func collection(_ cta: [UInt8]) throws -> [[UInt8]] {
         let end = Int(cta[2])
         guard end != 0 else { return [] }
-        guard (4...127).contains(end) else { throw OverrideError("Некорректное смещение в блоке CTA.") }
+        guard (4...127).contains(end) else {
+            throw OverrideError(L10n.text("Некорректное смещение в блоке CTA.", "The CTA block offset is invalid."))
+        }
         var result: [[UInt8]] = []
         var i = 4
         while i < end {
             let next = i + 1 + Int(cta[i] & 31)
-            guard next <= end else { throw OverrideError("Блок CTA выходит за границу таблицы.") }
+            guard next <= end else {
+                throw OverrideError(
+                    L10n.text(
+                        "Блок CTA выходит за границу таблицы.", "The CTA block extends past the end of the table."))
+            }
             result.append(Array(cta[i..<next]))
             i = next
         }
@@ -101,7 +124,12 @@ enum EDIDEditor {
                 let i = stride(from: 54, to: 126, by: 18).first(where: {
                     b[$0] == 0 && b[$0 + 1] == 0 && b[$0 + 3] == 0xfc
                 })
-            else { throw OverrideError("Для имени нужен существующий дескриптор названия и до 13 символов ASCII.") }
+            else {
+                throw OverrideError(
+                    L10n.text(
+                        "Для имени нужен существующий дескриптор названия и до 13 символов ASCII.",
+                        "The EDID must already contain a name descriptor. Use up to 13 ASCII characters."))
+            }
             let padded = label + [10] + [UInt8](repeating: 32, count: 13)
             b.replaceSubrange((i + 5)..<(i + 18), with: padded.prefix(13))
         }

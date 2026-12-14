@@ -1,3 +1,4 @@
+import LumaLanguage
 import SwiftUI
 import DeckCore
 
@@ -135,7 +136,7 @@ struct ScreenHero: View {
                         CapsuleText(title: mode.size.label)
                         if mode.size.isHiDPI {
                             CapsuleText(title: "HiDPI")
-                            CapsuleText(title: mode.size.pixels + " пикс.")
+                            CapsuleText(title: mode.size.pixels + L10n.text(" пикс.", " px"))
                         }
                         CapsuleText(title: mode.frequency)
                     }
@@ -177,6 +178,9 @@ struct Star: View {
         } label: {
             Image(systemName: saved ? "star.fill" : "star")
                 .foregroundStyle(saved ? Color.orange : .secondary).frame(width: 20, height: 22)
-        }.buttonStyle(.plain).help(saved ? "Убрать из избранного" : "В избранное")
+        }.buttonStyle(.plain).help(
+            saved
+                ? L10n.text("Убрать из избранного", "Remove from Favorites")
+                : L10n.text("В избранное", "Add to Favorites"))
     }
 }

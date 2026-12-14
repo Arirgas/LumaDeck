@@ -1,3 +1,4 @@
+import LumaLanguage
 import SwiftUI
 import DeckCore
 
@@ -11,11 +12,11 @@ struct LayoutView: View {
     var body: some View {
         Surface {
             HStack {
-                Text("Расположение экранов").font(.headline)
+                Text(L10n.text("Расположение экранов", "Arrange Displays")).font(.headline)
                 Spacer()
-                Button("Опознать") { deck.curtains.identify(screens) }
-                Button("Сбросить") { reload() }
-                Button("Применить") { deck.move(to: positions, main: primary) }
+                Button(L10n.text("Опознать", "Identify")) { deck.curtains.identify(screens) }
+                Button(L10n.text("Сбросить", "Reset")) { reload() }
+                Button(L10n.text("Применить", "Apply")) { deck.move(to: positions, main: primary) }
                     .glassAction(prominent: true).disabled(screens.count < 2)
             }
             GeometryReader { geo in
@@ -77,23 +78,28 @@ struct LayoutView: View {
             if screens.count > 1 {
                 HStack {
                     Picker(
-                        "Сетка",
+                        L10n.text("Сетка", "Grid"),
                         selection: Binding(get: { deck.preferences.grid ?? 0 }, set: { deck.preferences.grid = $0 })
                     ) {
-                        Text("Без сетки").tag(0)
-                        ForEach([8, 16, 32, 64, 100], id: \.self) { step in Text("\(step) пт").tag(step) }
+                        Text(L10n.text("Без сетки", "No Grid")).tag(0)
+                        ForEach([8, 16, 32, 64, 100], id: \.self) { step in
+                            Text(L10n.text("\(step) пт", "\(step) pt")).tag(step)
+                        }
                     }.fixedSize()
                     Spacer()
-                    Picker("Главный", selection: $primary) {
+                    Picker(L10n.text("Главный", "Main Display"), selection: $primary) {
                         ForEach(screens) { item in Text(item.name).tag(item.key) }
                     }.frame(width: 250)
                 }
             } else {
                 Text(
-                    "Подключите монитор или создайте виртуальный экран в Студии, чтобы настроить расположение и видеоповтор."
+                    L10n.text(
+                        "Подключите монитор или создайте виртуальный экран в Студии, чтобы настроить расположение и видеоповтор.",
+                        "Connect another display or create a virtual display in Studio to arrange or mirror your screens."
+                    )
                 )
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Button("Открыть Студию") { deck.page = .studio }
+                Button(L10n.text("Открыть Студию", "Open Studio")) { deck.page = .studio }
             }
         }.onAppear { reload() }.onChange(of: Mapping.snapshot(deck.screens)) { _, _ in reload() }
         ForEach(deck.screens) { item in
@@ -102,38 +108,49 @@ struct LayoutView: View {
                     Label(item.name, systemImage: item.icon).font(.headline)
                     Spacer()
                     if item.active && item.mirroredBy == 0 {
-                        Button(deck.curtains.covered(item.id) ? "Вернуть изображение" : "Чёрный экран") {
+                        Button(
+                            deck.curtains.covered(item.id)
+                                ? L10n.text("Вернуть изображение", "End Blackout")
+                                : L10n.text("Чёрный экран", "Blackout")
+                        ) {
                             deck.curtains.flip(item)
                         }
-                        .help("Щёлкните в любом месте чёрного экрана, чтобы восстановить изображение.")
+                        .help(
+                            L10n.text(
+                                "Щёлкните в любом месте чёрного экрана, чтобы восстановить изображение.",
+                                "Click anywhere on the black screen to bring the picture back."))
                     }
                     if !item.main && Changes.canEnable && !deck.studio.virtualDisplayIDs.contains(item.id)
                         && item.mirroredBy == 0
                     {
-                        Button(item.inUse ? "Отключить" : "Подключить") { deck.toggleConnection(item) }
+                        Button(item.inUse ? L10n.text("Отключить", "Disconnect") : L10n.text("Подключить", "Connect")) {
+                            deck.toggleConnection(item)
+                        }
                     }
                 }
                 if item.inUse {
                     let source = deck.screens.first(where: { $0.id == item.mirroredBy })?.key ?? ""
                     let mode = deck.option(item, \.mirror)
                     Toggle(
-                        "Защищать режим видеоповтора",
+                        L10n.text("Защищать режим видеоповтора", "Keep mirroring settings"),
                         isOn: .init(get: { mode.wrappedValue != nil }, set: { mode.wrappedValue = $0 ? source : nil })
                     ).disabled(deck.preferences.protection != nil)
                     HStack {
                         Text(item.current?.size.detail ?? "—").foregroundStyle(.secondary)
                         Spacer()
                         if item.canRotate {
-                            Menu("Поворот · \(item.rotation)°") {
+                            Menu(L10n.text("Поворот · \(item.rotation)°", "Rotation · \(item.rotation)°")) {
                                 ForEach([0, 90, 180, 270], id: \.self) { degrees in
                                     Button("\(degrees)°") { deck.rotate(item, degrees: degrees) }
                                 }
                             }.fixedSize()
                         }
                         if item.mirroredBy != 0 {
-                            Button("Выключить видеоповтор") { deck.mirror(item, source: nil) }
+                            Button(L10n.text("Выключить видеоповтор", "Stop Mirroring")) {
+                                deck.mirror(item, source: nil)
+                            }
                         } else if screens.count > 1 {
-                            Menu("Повторять экран") {
+                            Menu(L10n.text("Повторять экран", "Mirror")) {
                                 ForEach(screens.filter { $0.id != item.id }) { source in
                                     Button(source.name) { deck.mirror(item, source: source) }
                                 }

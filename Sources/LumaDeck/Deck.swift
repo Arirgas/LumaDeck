@@ -1,3 +1,4 @@
+import LumaLanguage
 import SwiftUI
 import DeviceKit
 import AppKit
@@ -301,7 +302,11 @@ struct Preferences: Codable {
                     && (named?.plan.receives($0.key, from: screen.key) ?? true)
             }
             guard Set(members.map(\.key)).count == members.count else {
-                if reportConflict { message = "Не удалось синхронизировать экраны с одинаковыми идентификаторами." }
+                if reportConflict {
+                    message = L10n.text(
+                        "Не удалось синхронизировать экраны с одинаковыми идентификаторами.",
+                        "Displays with the same ID can’t be synced.")
+                }
                 return []
             }
             return members
@@ -384,7 +389,9 @@ struct Preferences: Codable {
         guard !name.isEmpty, !locked else { return }
         let map = Mapping.snapshot(screens)
         guard Set(map.map(\.key)).count == map.count else {
-            message = "У двух экранов совпадают идентификаторы. Не удалось сохранить профиль."
+            message = L10n.text(
+                "У двух экранов совпадают идентификаторы. Не удалось сохранить профиль.",
+                "Two displays share the same ID. The profile couldn’t be saved.")
             return
         }
         var state: [String: LightSettings] = [:]
@@ -392,7 +399,8 @@ struct Preferences: Codable {
         var extras: [String: PanelAppearance]?
         if color || rotation {
             guard !available.contains(where: { light.hasTemporaryProfile($0.id) }) else {
-                message = "Сначала завершите примерку ICC."; return
+                message = L10n.text("Сначала завершите примерку ICC.", "Finish previewing the ICC profile first.");
+                return
             }
             extras = Dictionary(
                 uniqueKeysWithValues: available.map {
@@ -406,7 +414,9 @@ struct Preferences: Codable {
     func applyLight(_ profile: SceneProfile) {
         guard !locked else { return }
         guard Set(available.map(\.key)).count == available.count else {
-            message = "Профиль не применён. У нескольких дисплеев совпадают идентификаторы."
+            message = L10n.text(
+                "Профиль не применён. У нескольких дисплеев совпадают идентификаторы.",
+                "Several displays share the same ID. The profile wasn’t applied.")
             return
         }
         var count = 0
@@ -414,7 +424,8 @@ struct Preferences: Codable {
             if let settings = profile.light[screen.key] { light.apply(settings, for: screen.id); count += 1 }
         }
         if count == 0 {
-            message = "Дисплеи из профиля не подключены."
+            message = L10n.text(
+                "Дисплеи из профиля не подключены.", "None of the displays in this profile are connected.")
         } else {
             hud("square.stack.3d.up", profile.name, nil)
         }
@@ -436,12 +447,15 @@ struct Preferences: Codable {
                 if let matching, matching != current {
                     plan.append(Mapping(key: peer.key, mode: matching, origin: Position(peer.bounds.origin)))
                 } else if matching == nil {
-                    logEvent("Нет подходящего режима для «\(peer.name)».")
+                    logEvent(
+                        L10n.text("Нет подходящего режима для «\(peer.name)».", "No matching mode for “\(peer.name)”."))
                 }
             }
         }
         guard plan.count > 1 || mode != screen.current else {
-            message = "Нет изменений. Проверьте состав группы и доступные режимы."
+            message = L10n.text(
+                "Нет изменений. Проверьте состав группы и доступные режимы.",
+                "Nothing changed. Check the group members and their available modes.")
             return
         }
         tryMap(plan, arrange: false) { [weak self] in self?.updateProtections(plan) }
@@ -551,18 +565,27 @@ struct Preferences: Codable {
                 }
                 refresh()
                 guard let source, let mode = source.current else {
-                    throw DisplayError("macOS не зарегистрировала новый экран. Попробуйте меньший размер или частоту.")
+                    throw DisplayError(
+                        L10n.text(
+                            "macOS не зарегистрировала новый экран. Попробуйте меньший размер или частоту.",
+                            "macOS couldn’t add the display. Try a lower resolution or refresh rate."))
                 }
                 // Quartz may mirror any previously independent physical panel
                 // automatically. Restore its exact mode and origin before presenting
                 // the new screen. Do not disturb an unrelated hot-plug.
                 if let mirror {
                     _ = try DisplaySafety.checked(mirror, in: screens)
-                    guard mode.size.isHiDPI || !retina else { throw DisplayError("macOS не предоставила режим HiDPI.") }
+                    guard mode.size.isHiDPI || !retina else {
+                        throw DisplayError(
+                            L10n.text("macOS не предоставила режим HiDPI.", "macOS didn’t provide a HiDPI mode."))
+                    }
                 }
                 let now = Mapping.snapshot(screens)
                 guard Set(now.map(\.key)) == Set(original.map(\.key)).union([source.key]) else {
-                    throw DisplayError("Во время создания изменился состав дисплеев.")
+                    throw DisplayError(
+                        L10n.text(
+                            "Во время создания изменился состав дисплеев.",
+                            "The connected displays changed during setup."))
                 }
                 if mirror != nil || VirtualLayout.needsRepair(previous: original, now: now, virtual: source.key) {
                     let plan = try VirtualLayout.adding(
@@ -575,14 +598,23 @@ struct Preferences: Codable {
                         original.filter({ $0.key != mirror?.key && $0.mirror == nil }).allSatisfy({ item in
                             self.available.contains(where: { $0.key == item.key })
                         })
-                    else { throw DisplayError("macOS не подтвердила независимые рабочие столы.") }
+                    else {
+                        throw DisplayError(
+                            L10n.text(
+                                "macOS не подтвердила независимые рабочие столы.",
+                                "macOS didn’t confirm the extended desktop."))
+                    }
                 }
                 selected = virtual
                 confirm {
-                    guard source.isCurrent else { throw DisplayError("Виртуальный экран отключён.") }
+                    guard source.isCurrent else {
+                        throw DisplayError(
+                            L10n.text("Виртуальный экран отключён.", "The virtual display disconnected."))
+                    }
                     try self.studio.validateVirtualDisplay(virtual)
                     if let mirror, !mirror.isCurrent || CGDisplayMirrorsDisplay(mirror.id) != virtual {
-                        throw DisplayError("Система не подтвердила видеоповтор.")
+                        throw DisplayError(
+                            L10n.text("Система не подтвердила видеоповтор.", "macOS didn’t confirm mirroring."))
                     }
                 } undo: {
                     self.studio.removeVirtualDisplay(virtual)
@@ -624,16 +656,27 @@ struct Preferences: Codable {
         let live = Screen.all()
         let current = try DisplaySafety.checked(screen, in: live)
         if confirming && current.inUse != enabled {
-            throw DisplayError("macOS не подтвердила состояние подключения дисплея.")
+            throw DisplayError(
+                L10n.text(
+                    "macOS не подтвердила состояние подключения дисплея.",
+                    "macOS didn’t confirm the display connection change."))
         }
         if !confirming && current.inUse == enabled {
-            if preview { throw DisplayError("Состояние дисплея уже изменилось. Обновите список.") }
+            if preview {
+                throw DisplayError(
+                    L10n.text(
+                        "Состояние дисплея уже изменилось. Обновите список.",
+                        "The display connection has changed. Refresh the list."))
+            }
             return
         }
         if !enabled {
             let active = live.filter { $0.active && $0.mirroredBy == 0 }.map(\.id)
             guard DisplaySafety.canDisconnect(current.id, active: active, virtual: studio.virtualDisplayIDs) else {
-                throw DisplayError("Перед отключением подключите ещё один физический дисплей.")
+                throw DisplayError(
+                    L10n.text(
+                        "Перед отключением подключите ещё один физический дисплей.",
+                        "Connect another physical display before disconnecting this one."))
             }
         }
         try Changes.enable(current.id, enabled: enabled, preview: preview)
@@ -660,7 +703,10 @@ struct Preferences: Codable {
             try Changes.rotate(screen.id, to: degrees)
             confirm {
                 let latest = try DisplaySafety.checked(screen, in: Screen.all())
-                if latest.rotation != degrees { throw DisplayError("Поворот не подтверждён системой.") }
+                if latest.rotation != degrees {
+                    throw DisplayError(
+                        L10n.text("Поворот не подтверждён системой.", "macOS didn’t confirm the rotation."))
+                }
             } undo: {
                 _ = try DisplaySafety.checked(screen, in: Screen.all())
                 try Changes.rotate(screen.id, to: current.rotation)
@@ -698,7 +744,11 @@ struct Preferences: Codable {
         }
         confirm {
             let latest = try DisplaySafety.checked(screen, in: Screen.all())
-            guard verify(latest) else { throw DisplayError("macOS не подтвердила изменение настроек цвета.") }
+            guard verify(latest) else {
+                throw DisplayError(
+                    L10n.text(
+                        "macOS не подтвердила изменение настроек цвета.", "macOS didn’t confirm the color changes."))
+            }
         } undo: {
             _ = try DisplaySafety.checked(screen, in: Screen.all())
             defer { restoreEffects() }
@@ -712,7 +762,10 @@ struct Preferences: Codable {
             let current = try DisplaySafety.checked(screen, in: Screen.all())
             let old = current.presets.filter { $0.value == current.activePreset }
             guard old.count == 1, let original = old.first?.key, let name = current.presets[index] else {
-                throw DisplayError("Не удалось однозначно определить пресет дисплея.")
+                throw DisplayError(
+                    L10n.text(
+                        "Не удалось однозначно определить пресет дисплея.", "Couldn’t identify a unique display preset."
+                    ))
             }
             guard original != index else { return }
             try previewColor(current) {
@@ -731,13 +784,17 @@ struct Preferences: Codable {
             let current = try DisplaySafety.checked(screen, in: Screen.all())
             guard current.hdr != (enabled ? 1 : 0) else { return }
             guard current.hdr >= 0, !light.hasTemporaryProfile(screen.id) else {
-                throw DisplayError("HDR недоступен. Если идёт примерка цветового профиля, завершите её.")
+                throw DisplayError(
+                    L10n.text(
+                        "HDR недоступен. Если идёт примерка цветового профиля, завершите её.",
+                        "HDR is unavailable. If you’re previewing a color profile, finish the preview first."))
             }
             try Changes.hdr(screen.id, enabled: enabled)
             confirm {
                 let latest = try DisplaySafety.checked(screen, in: Screen.all())
                 guard latest.hdr == (enabled ? 1 : 0) else {
-                    throw DisplayError("macOS не подтвердила изменение HDR.")
+                    throw DisplayError(
+                        L10n.text("macOS не подтвердила изменение HDR.", "macOS didn’t confirm the HDR change."))
                 }
             } undo: {
                 _ = try DisplaySafety.checked(screen, in: Screen.all())
@@ -751,7 +808,10 @@ struct Preferences: Codable {
         do {
             let current = try DisplaySafety.checked(screen, in: Screen.all())
             guard !light.hasTemporaryProfile(screen.id) else {
-                throw DisplayError("Сначала завершите примерку цветового профиля в разделе коррекции цвета.")
+                throw DisplayError(
+                    L10n.text(
+                        "Сначала завершите примерку цветового профиля в разделе коррекции цвета.",
+                        "Finish the color profile preview in Brightness & Color first."))
             }
             let previous = current.customICC.map { URL(fileURLWithPath: $0) }
             guard previous?.path != url?.path else { return }
@@ -797,7 +857,9 @@ struct Preferences: Codable {
             if keep {
                 keep = false
                 do { try change.undo() } catch {
-                    message = "Ошибка при возврате настроек. " + error.localizedDescription
+                    message =
+                        L10n.text("Ошибка при возврате настроек. ", "Couldn’t restore your settings. ")
+                        + error.localizedDescription
                 }
             }
         }
@@ -810,7 +872,8 @@ struct Preferences: Codable {
         automaticAlignment = false
         if !stopped && !keep && !wasPolicy && preferences.protection != nil {
             preferences.protection = nil
-            logEvent("Закрепление снято после отмены настроек.")
+            logEvent(
+                L10n.text("Закрепление снято после отмены настроек.", "Reverting the change unpinned the profile."))
         }
         preventAutomaticUntil = Date().addingTimeInterval(3)
         refresh()
@@ -869,14 +932,18 @@ extension Deck {
         let old = light.brightness(screen.id)
         let previous = light.nits(screen.id)
         guard !members.isEmpty, screen.isCurrent, value.isFinite, light.setNits(value, for: screen.id) else {
-            message = "Панель не приняла значение яркости в нитах."
+            message = L10n.text(
+                "Панель не приняла значение яркости в нитах.",
+                "The display didn’t accept that brightness level in nits.")
             return
         }
         shareBrightness(from: screen, old: old, oldNits: previous, with: members)
     }
 
     func create(_ configuration: VirtualConfiguration) {
-        guard !studio.isConnected(configuration) else { message = "Этот экран уже подключён."; return }
+        guard !studio.isConnected(configuration) else {
+            message = L10n.text("Этот экран уже подключён.", "This display is already connected."); return
+        }
         let target = studio.mirrorTarget(for: configuration).flatMap { id in Screen.all().first { $0.id == id } }
         addVirtual(
             width: configuration.width, height: configuration.height, hz: configuration.refresh,
@@ -944,7 +1011,10 @@ extension Deck {
             let profile = preferences.profiles.first(where: { $0.id == rule.profile })
         else { return }
         guard !locked, !reacting, Date() >= preventAutomaticUntil else {
-            logEvent("Пропуск «\(profile.name)» во время смены режима.")
+            logEvent(
+                L10n.text(
+                    "Пропуск «\(profile.name)» во время смены режима.",
+                    "Skipped “\(profile.name)” while the display mode was changing."))
             return
         }
         reacting = true
@@ -952,12 +1022,15 @@ extension Deck {
         if rule.layout {
             let keys = Set(profile.map.map(\.key))
             guard keys == Set(screens.filter(\.inUse).map(\.key)), keys.count == profile.map.count else {
-                logEvent("Профиль «\(profile.name)» требует другой комплект экранов.")
+                logEvent(
+                    L10n.text(
+                        "Профиль «\(profile.name)» требует другой комплект экранов.",
+                        "“\(profile.name)” requires a different set of displays."))
                 return
             }
         }
         if trigger == .connect || trigger == .disconnect { handledConnection = true }
-        logEvent(trigger.rawValue + " → " + profile.name)
+        logEvent(trigger.title + " → " + profile.name)
         if rule.layout { apply(profile) } else { applyLight(profile) }
     }
 
@@ -969,9 +1042,9 @@ extension Deck {
                 self.screens.first(where: { $0.key == s.key })?.hdr == s.hdr
             else { return }
             guard path.isEmpty || self.profiles.contains(where: { $0.id == path }) else {
-                self.logEvent("Профиль ICC недоступен."); return
+                self.logEvent(L10n.text("Профиль ICC недоступен.", "ICC profile unavailable.")); return
             }
-            self.logEvent("Смена ICC на экране «\(s.name)»")
+            self.logEvent(L10n.text("Смена ICC на экране «\(s.name)»", "Switching the ICC profile on “\(s.name)”"))
             self.changeICC(s, url: path.isEmpty ? nil : URL(fileURLWithPath: path))
         }
     }
@@ -1055,7 +1128,10 @@ extension Deck {
             let main = preferences.primary.flatMap { frames[$0] == nil ? nil : $0 } ?? currentMain.key
             let positions = try AdaptivePlan.positions(frames, rules: preferences.alignment ?? [], primary: main)
             guard positions != frames.mapValues({ Position($0.origin) }) else {
-                if !automatic { message = "Экраны уже расположены по этим правилам." }
+                if !automatic {
+                    message = L10n.text(
+                        "Экраны уже расположены по этим правилам.", "The displays already match these rules.")
+                }
                 return
             }
             move(to: positions, main: main)
@@ -1087,7 +1163,7 @@ extension Deck {
             guard !wanted.isEmpty, current.map(\.key) == wanted.map(\.key), !ModeMatching.sameLayout(current, wanted),
                 Set(current.map(\.key)).count == current.count
             else { return }
-            self.logEvent("Восстановление расстановки «\(p.name)»")
+            self.logEvent(L10n.text("Восстановление расстановки «\(p.name)»", "Restoring the “\(p.name)” layout"))
             self.tryMap(wanted)
         }
     }
@@ -1107,12 +1183,15 @@ extension Deck {
                     guard let self, var config = self.preferences.displayOptions?[s.key] else { return }
                     remove(&config)
                     self.preferences.displayOptions?[s.key] = config
-                    self.logEvent("Защита снята · " + s.name + " · " + name)
+                    self.logEvent(L10n.text("Защита снята · ", "Protection turned off · ") + s.name + " · " + name)
                 }
                 if let recent = policyAttempts[id], Date().timeIntervalSince(recent) < 60 { cancel(); return false }
                 policyAttempts[id] = Date()
                 action()
-                if pending != nil { undoPolicy = cancel; logEvent("Проверка · " + s.name + " · " + name); return true }
+                if pending != nil {
+                    undoPolicy = cancel; logEvent(L10n.text("Проверка · ", "Checking · ") + s.name + " · " + name);
+                    return true
+                }
                 return false
             }
             if preferences.protection == nil, let target = p.mirror {
@@ -1120,20 +1199,24 @@ extension Deck {
                 if target != current {
                     let source = live.first { $0.key == target && $0.mirroredBy == 0 && $0.id != s.id }
                     if target.isEmpty || source != nil {
-                        return enforce("Видеоповтор", remove: { $0.mirror = nil }) { mirror(s, source: source) }
+                        return enforce(L10n.text("Видеоповтор", "Mirroring"), remove: { $0.mirror = nil }) {
+                            mirror(s, source: source)
+                        }
                     }
                 }
             }
             guard s.mirroredBy == 0 else { continue }
             if let rotation = p.protectRotation, s.canRotate, s.rotation != rotation {
-                return enforce("Поворот", remove: { $0.protectRotation = nil }) { rotate(s, degrees: rotation) }
+                return enforce(L10n.text("Поворот", "Rotation"), remove: { $0.protectRotation = nil }) {
+                    rotate(s, degrees: rotation)
+                }
             }
             if preferences.protection == nil, let current = s.current,
                 let chosen = ModeMatching.protectedMode(current, size: p.size, rate: p.rate, choices: s.modes),
                 chosen != current
             {
                 return enforce(
-                    "Режим",
+                    L10n.text("Режим", "Display Mode"),
                     remove: {
                         $0.size = nil; $0.rate = nil
                     }
@@ -1148,16 +1231,38 @@ extension Deck {
             if let name = p.preset, s.activePreset != name,
                 let index = s.presets.first(where: { $0.value == name })?.key
             {
-                return enforce("Пресет", remove: { $0.preset = nil }) { changePreset(s, index: index) }
+                return enforce(L10n.text("Пресет", "Preset"), remove: { $0.preset = nil }) {
+                    changePreset(s, index: index)
+                }
             }
             if let path = p.profile, preferences.profilePair?[s.key]?.enabled != true, path != (s.customICC ?? ""),
                 path.isEmpty || profiles.contains(where: { $0.id == path })
             {
-                return enforce("Цвет", remove: { $0.profile = nil }) {
+                return enforce(L10n.text("Цвет", "Color"), remove: { $0.profile = nil }) {
                     changeICC(s, url: path.isEmpty ? nil : URL(fileURLWithPath: path))
                 }
             }
         }
         return false
+    }
+}
+
+extension Page {
+    var title: String {
+        guard L10n.isEnglish else { return rawValue }
+        switch self {
+        case .overview: return "Overview"
+        case .modes: return "Resolution"
+        case .light: return "Brightness & Color"
+        case .monitor: return "Monitor"
+        case .layout: return "Arrangement"
+        case .studio: return "Studio"
+        case .profiles: return "Profiles"
+        case .settings: return "Settings"
+        case .remote: return "TV Remote"
+        case .overrides: return "EDID & Signal"
+        case .automation: return "Automation"
+        case .sound: return "Audio"
+        }
     }
 }

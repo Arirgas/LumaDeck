@@ -1,3 +1,4 @@
+import LumaLanguage
 import AppKit
 import Carbon.HIToolbox
 import SwiftUI
@@ -12,7 +13,8 @@ enum ShortcutInput: Equatable {
         kVK_F11, kVK_F12, kVK_F13, kVK_F14, kVK_F15, kVK_F16, kVK_F17, kVK_F18, kVK_F19, kVK_F20,
     ]
     static let additional: [(String, Int)] = [
-        ("Пробел", kVK_Space), ("↩", kVK_Return), ("⇥", kVK_Tab), ("Home", kVK_Home), ("End", kVK_End),
+        (L10n.text("Пробел", "Space"), kVK_Space), ("↩", kVK_Return), ("⇥", kVK_Tab), ("Home", kVK_Home),
+        ("End", kVK_End),
         ("Page ↑", kVK_PageUp), ("Page ↓", kVK_PageDown), ("−", kVK_ANSI_Minus), ("=", kVK_ANSI_Equal),
         ("[", kVK_ANSI_LeftBracket), ("]", kVK_ANSI_RightBracket), (";", kVK_ANSI_Semicolon),
         (",", kVK_ANSI_Comma), (".", kVK_ANSI_Period), ("/", kVK_ANSI_Slash),
@@ -41,7 +43,7 @@ enum ShortcutInput: Equatable {
     }
 
     static func label(_ binding: KeyBinding) -> String {
-        let key = keys.first { $0.1 == binding.code }?.0 ?? "Код \(binding.code)"
+        let key = keys.first { $0.1 == binding.code }?.0 ?? L10n.text("Код \(binding.code)", "Key \(binding.code)")
         return symbols(binding.modifier) + key
     }
 
@@ -185,10 +187,13 @@ struct ShortcutRecorder: View {
                 HStack(spacing: 4) {
                     if recording {
                         Image(systemName: invalid ? "exclamationmark.triangle" : "keyboard")
-                        Text(invalid ? "Нужен ⌃, ⌥ или ⌘" : prefix.isEmpty ? "Нажмите…" : prefix + "…")
+                        Text(
+                            invalid
+                                ? L10n.text("Нужен ⌃, ⌥ или ⌘", "Include ⌃, ⌥, or ⌘")
+                                : prefix.isEmpty ? L10n.text("Нажмите…", "Press keys…") : prefix + "…")
                     } else {
                         if hovered { Image(systemName: "pencil") }
-                        Text(binding.enabled ? ShortcutInput.label(binding) : "Назначить")
+                        Text(binding.enabled ? ShortcutInput.label(binding) : L10n.text("Назначить", "Assign"))
                     }
                 }
                 .font(.system(.callout, design: .rounded).weight(.medium))
@@ -202,9 +207,19 @@ struct ShortcutRecorder: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(recording ? "Esc — отмена. Delete — снять назначение." : "Нажмите, чтобы записать сочетание")
-            .accessibilityLabel(recording ? "Ожидание сочетания" : "Записать сочетание")
-            .accessibilityValue(binding.enabled ? ShortcutInput.label(binding) : "Не назначено")
+            .help(
+                recording
+                    ? L10n.text("Esc — отмена. Delete — снять назначение.", "Esc cancels. Delete clears the shortcut.")
+                    : L10n.text("Нажмите, чтобы записать сочетание", "Click to record a shortcut")
+            )
+            .accessibilityLabel(
+                recording
+                    ? L10n.text("Ожидание сочетания", "Waiting for a shortcut")
+                    : L10n.text("Записать сочетание", "Record Shortcut")
+            )
+            .accessibilityValue(
+                binding.enabled ? ShortcutInput.label(binding) : L10n.text("Не назначено", "Not Assigned")
+            )
             .background(
                 ShortcutField(
                     armed: recording,
@@ -219,7 +234,10 @@ struct ShortcutRecorder: View {
             .buttonStyle(.plain)
             .opacity(hovered || recording ? 1 : 0.45)
             .disabled(!recording && !binding.enabled)
-            .help(recording ? "Отменить запись" : "Снять назначение")
+            .help(
+                recording
+                    ? L10n.text("Отменить запись", "Cancel Recording") : L10n.text("Снять назначение", "Clear Shortcut")
+            )
         }
         .onHover { hovered = $0 }
         .onDisappear { if recording { finish(.cancel) } }

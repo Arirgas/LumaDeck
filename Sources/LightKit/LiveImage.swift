@@ -1,3 +1,4 @@
+import LumaLanguage
 import CoreImage
 import Foundation
 
@@ -49,6 +50,39 @@ enum LiveStyle: String, CaseIterable, Sendable, Codable {
     case pixel = "Мозаика", crystal = "Кристаллы", hex = "Шестиугольники", point = "Пуантилизм"
     case cmyk = "Растр CMYK", dot = "Точки", hatch = "Штриховка", line = "Линии"
     case bloom = "Свечение", gloom = "Дымка", blur = "Размытие", pinch = "Сжатие", bump = "Линза"
+
+    // Presets store the original raw values. Localize only the label.
+    var title: String {
+        guard L10n.isEnglish else { return rawValue }
+        switch self {
+        case .plain: return "None"
+        case .relief: return "Emboss"
+        case .edges: return "Edges"
+        case .edgeWork: return "Engraving"
+        case .sketch: return "Sketch"
+        case .comic: return "Comic"
+        case .mono: return "Monochrome"
+        case .noir: return "Noir"
+        case .sepia: return "Sepia"
+        case .invert: return "Invert"
+        case .book: return "Paper"
+        case .poster: return "Posterize"
+        case .vignette: return "Vignette"
+        case .pixel: return "Pixelate"
+        case .crystal: return "Crystallize"
+        case .hex: return "Hexagons"
+        case .point: return "Pointillism"
+        case .cmyk: return "CMYK Halftone"
+        case .dot: return "Dots"
+        case .hatch: return "Hatching"
+        case .line: return "Lines"
+        case .bloom: return "Bloom"
+        case .gloom: return "Haze"
+        case .blur: return "Blur"
+        case .pinch: return "Pinch"
+        case .bump: return "Lens"
+        }
+    }
 
     func apply(_ frame: CIImage, strength: Double) -> CIImage {
         let bounds = frame.extent

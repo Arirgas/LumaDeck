@@ -1,3 +1,4 @@
+import LumaLanguage
 import Foundation
 import IOKit.pwr_mgt
 
@@ -13,14 +14,19 @@ public final class IdleGuard {
             var id = IOPMAssertionID(kIOPMNullAssertionID)
             let result = IOPMAssertionCreateWithName(
                 kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
-                IOPMAssertionLevel(kIOPMAssertionLevelOn), "LumaDeck · Показ на дисплее" as CFString, &id)
+                IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                L10n.text("LumaDeck · Показ на дисплее", "LumaDeck · Keeping the display awake") as CFString, &id)
             guard result == kIOReturnSuccess, id != kIOPMNullAssertionID else {
-                throw DisplayError("macOS не приняла запрос предотвращения сна.")
+                throw DisplayError(
+                    L10n.text("macOS не приняла запрос предотвращения сна.", "macOS couldn’t keep the display awake."))
             }
             token = id
         } else {
             guard IOPMAssertionRelease(token) == kIOReturnSuccess else {
-                throw DisplayError("Не удалось снять запрет сна. Закройте LumaDeck.")
+                throw DisplayError(
+                    L10n.text(
+                        "Не удалось снять запрет сна. Закройте LumaDeck.",
+                        "Couldn’t allow the display to sleep again. Quit LumaDeck."))
             }
             token = IOPMAssertionID(kIOPMNullAssertionID)
         }

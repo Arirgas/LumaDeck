@@ -1,3 +1,4 @@
+import LumaLanguage
 import SwiftUI
 import UniformTypeIdentifiers
 import ColorSync
@@ -62,12 +63,16 @@ private struct MonitorPanel: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Проверка EDID").fontWeight(.medium)
-                            Text("Открывает копию описания монитора без изменения системы.")
-                                .font(.callout).foregroundStyle(.secondary)
+                            Text(L10n.text("Проверка EDID", "Check an EDID File")).fontWeight(.medium)
+                            Text(
+                                L10n.text(
+                                    "Открывает копию описания монитора без изменения системы.",
+                                    "Inspect a copy of the monitor’s EDID without changing system settings.")
+                            )
+                            .font(.callout).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button("Открыть файл…", action: openFile)
+                        Button(L10n.text("Открыть файл…", "Open File…"), action: openFile)
                     }
                     if let fileError { Text(fileError).font(.callout).foregroundStyle(.red) }
                 }.padding(9)
@@ -84,27 +89,39 @@ private struct MonitorPanel: View {
             }
         }
         .alert(
-            "Изменить питание монитора?",
+            L10n.text("Изменить питание монитора?", "Change the monitor’s power state?"),
             isPresented: Binding(
                 get: { proposedPower != nil }, set: { if !$0 { proposedPower = nil } }), presenting: proposedPower
         ) { state in
-            Button("Установить «\(VCP.powerName(state))»", role: .destructive) { change(.power, value: state) }
-            Button("Отмена", role: .cancel) {}
+            Button(
+                L10n.text("Установить «\(VCP.powerName(state))»", "Set to “\(VCP.powerName(state))”"),
+                role: .destructive
+            ) { change(.power, value: state) }
+            Button(L10n.text("Отмена", "Cancel"), role: .cancel) {}
         } message: { _ in
             Text(
-                "Изображение и управление по DDC могут пропасть. Для включения может потребоваться физическая кнопка или пульт телевизора."
+                L10n.text(
+                    "Изображение и управление по DDC могут пропасть. Для включения может потребоваться физическая кнопка или пульт телевизора.",
+                    "The screen may go blank and DDC controls may stop responding. You may need the power button or TV remote to turn the display back on."
+                )
             )
         }
         .alert(
-            "Переключить видеовход?",
+            L10n.text("Переключить видеовход?", "Switch video inputs?"),
             isPresented: Binding(
                 get: { proposedInput != nil }, set: { if !$0 { proposedInput = nil } }
             ), presenting: proposedInput
         ) { input in
-            Button("Переключить на \(VCP.inputName(input))") { change(.input, value: input) }
-            Button("Отмена", role: .cancel) {}
+            Button(L10n.text("Переключить на \(VCP.inputName(input))", "Switch to \(VCP.inputName(input))")) {
+                change(.input, value: input)
+            }
+            Button(L10n.text("Отмена", "Cancel"), role: .cancel) {}
         } message: { _ in
-            Text("Изображение с Mac может исчезнуть. Чтобы вернуть его, выберите прежний вход в меню самого монитора.")
+            Text(
+                L10n.text(
+                    "Изображение с Mac может исчезнуть. Чтобы вернуть его, выберите прежний вход в меню самого монитора.",
+                    "Your Mac’s picture may disappear. To get it back, select the previous input in the monitor’s own menu."
+                ))
         }
     }
 
@@ -113,7 +130,9 @@ private struct MonitorPanel: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Label(
-                        builtIn ? "Встроенный дисплей" : "Диагностика дисплея",
+                        builtIn
+                            ? L10n.text("Встроенный дисплей", "Built-in Display")
+                            : L10n.text("Диагностика дисплея", "Display Diagnostics"),
                         systemImage: builtIn ? "laptopcomputer" : "display"
                     )
                     .font(.headline)
@@ -122,26 +141,37 @@ private struct MonitorPanel: View {
                 }
                 Divider()
                 if let mode = CGDisplayCopyDisplayMode(id) {
-                    LabeledContent("Буфер изображения", value: "\(mode.pixelWidth) × \(mode.pixelHeight) пикс.")
-                    LabeledContent("Рабочая область", value: "\(mode.width) × \(mode.height) пт")
+                    LabeledContent(
+                        L10n.text("Буфер изображения", "Framebuffer Size"),
+                        value: L10n.text(
+                            "\(mode.pixelWidth) × \(mode.pixelHeight) пикс.",
+                            "\(mode.pixelWidth) × \(mode.pixelHeight) px"))
+                    LabeledContent(
+                        L10n.text("Рабочая область", "Desktop Size"),
+                        value: L10n.text("\(mode.width) × \(mode.height) пт", "\(mode.width) × \(mode.height) pt"))
                 }
                 if let screen {
                     if let color = screen.colorSpace?.localizedName {
-                        LabeledContent("Цветовое пространство", value: color)
+                        LabeledContent(L10n.text("Цветовое пространство", "Color Space"), value: color)
                     }
                     let current = screen.maximumExtendedDynamicRangeColorComponentValue
                     let peak = screen.maximumPotentialExtendedDynamicRangeColorComponentValue
-                    LabeledContent("EDR сейчас / максимум", value: String(format: "%.2f× / %.2f×", current, peak))
+                    LabeledContent(
+                        L10n.text("EDR сейчас / максимум", "Current / Peak EDR"),
+                        value: String(format: "%.2f× / %.2f×", current, peak))
                 }
                 let identity = MonitorID(id)
                 LabeledContent(
-                    "Производитель / модель", value: String(format: "0x%04X / 0x%04X", identity.vendor, identity.model)
+                    L10n.text("Производитель / модель", "Manufacturer / Model"),
+                    value: String(format: "0x%04X / 0x%04X", identity.vendor, identity.model)
                 )
                 .textSelection(.enabled)
                 if builtIn {
                     Divider()
                     Text(
-                        "DDC/CI управляет внешними мониторами. Для этой панели используйте регулировки яркости и цвета в приложении."
+                        L10n.text(
+                            "DDC/CI управляет внешними мониторами. Для этой панели используйте регулировки яркости и цвета в приложении.",
+                            "DDC/CI controls external monitors. For this panel, use Brightness & Color.")
                     )
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
@@ -153,11 +183,12 @@ private struct MonitorPanel: View {
         GroupBox {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Label("Аппаратное управление", systemImage: "slider.horizontal.3").font(.headline)
+                    Label(L10n.text("Аппаратное управление", "Hardware Controls"), systemImage: "slider.horizontal.3")
+                        .font(.headline)
                     Text("DDC/CI").font(.callout).foregroundStyle(.secondary)
                     Spacer()
                     if busy { ProgressView().controlSize(.small) }
-                    Button("Обновить") { refreshGeneration += 1 }.disabled(busy)
+                    Button(L10n.text("Обновить", "Refresh")) { refreshGeneration += 1 }.disabled(busy)
                 }
                 if let snapshot, !snapshot.readings.isEmpty {
                     Divider()
@@ -190,7 +221,10 @@ private struct MonitorPanel: View {
                         }
                         if snapshot.inputs.isEmpty {
                             Text(
-                                "Список входов недоступен. В меню приведены стандартные коды, конкретная модель может поддерживать лишь часть из них."
+                                L10n.text(
+                                    "Список входов недоступен. В меню приведены стандартные коды, конкретная модель может поддерживать лишь часть из них.",
+                                    "The monitor didn’t report its inputs. This menu lists standard input codes. Your model may support only some of them."
+                                )
                             )
                             .font(.callout).foregroundStyle(.secondary)
                         }
@@ -201,7 +235,10 @@ private struct MonitorPanel: View {
                 } else if let notice {
                     Text(notice).font(.callout).foregroundStyle(.secondary)
                 } else if snapshot == nil && busy {
-                    Text("Проверяем доступные команды монитора…").font(.callout).foregroundStyle(.secondary)
+                    Text(
+                        L10n.text(
+                            "Проверяем доступные команды монитора…", "Checking which commands the monitor supports…")
+                    ).font(.callout).foregroundStyle(.secondary)
                 }
             }.padding(9)
         }
@@ -211,24 +248,27 @@ private struct MonitorPanel: View {
         GroupBox {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Text("Дополнительные команды").font(.headline)
+                    Text(L10n.text("Дополнительные команды", "Advanced Controls")).font(.headline)
                     Spacer()
-                    Picker("Опрос", selection: $pollSeconds) {
-                        Text("Вручную").tag(0)
-                        ForEach([5, 15, 30, 60], id: \.self) { Text("Каждые \($0) с").tag($0) }
+                    Picker(L10n.text("Опрос", "Refresh Readings"), selection: $pollSeconds) {
+                        Text(L10n.text("Вручную", "Manually")).tag(0)
+                        ForEach([5, 15, 30, 60], id: \.self) {
+                            Text(L10n.text("Каждые \($0) с", "Every \($0) seconds")).tag($0)
+                        }
                     }.fixedSize()
                 }
                 if extended {
                     HStack {
-                        Toggle("Команды ТВ", isOn: $tv)
+                        Toggle(L10n.text("Команды ТВ", "TV Controls"), isOn: $tv)
                             .onChange(of: tv) { _, _ in refreshGeneration += 1 }
-                        Toggle("Коррекция по шести цветам", isOn: $sixAxis)
+                        Toggle(L10n.text("Коррекция по шести цветам", "Six-Axis Color Adjustment"), isOn: $sixAxis)
                             .onChange(of: sixAxis) { _, _ in refreshGeneration += 1 }
                     }
                     if let power = current.readings[.power] {
-                        LabeledContent("Питание монитора") {
+                        LabeledContent(L10n.text("Питание монитора", "Monitor Power")) {
                             if current.powerStates.isEmpty {
-                                Text(VCP.powerName(power.current) + " · только чтение").foregroundStyle(.secondary)
+                                Text(VCP.powerName(power.current) + L10n.text(" · только чтение", " · read-only"))
+                                    .foregroundStyle(.secondary)
                             } else {
                                 Menu(VCP.powerName(power.current)) {
                                     ForEach(current.powerStates, id: \.self) { state in
@@ -243,7 +283,11 @@ private struct MonitorPanel: View {
                         $0.continuous && current.readings[$0] != nil
                     }
                     if extra.isEmpty && current.readings[.power] == nil && !busy {
-                        Text("Монитор не подтвердил дополнительные команды.").foregroundStyle(.secondary)
+                        Text(
+                            L10n.text(
+                                "Монитор не подтвердил дополнительные команды.",
+                                "The monitor didn’t confirm support for any additional commands.")
+                        ).foregroundStyle(.secondary)
                     }
                     ForEach(extra, id: \.self) { code in
                         if let value = current.readings[code] {
@@ -258,7 +302,7 @@ private struct MonitorPanel: View {
                             displayKey: CFUUIDCreateString(nil, uuid) as String, readings: current.readings,
                             revision: revision, editing: $editing, change: { change($0, value: $1) })
                     }
-                    DisclosureGroup("Показания VCP") {
+                    DisclosureGroup(L10n.text("Показания VCP", "VCP Readings")) {
                         ForEach(VCP.allCases, id: \.self) { code in
                             if let value = current.readings[code] {
                                 LabeledContent(
@@ -268,10 +312,13 @@ private struct MonitorPanel: View {
                     }
                 } else {
                     Text(
-                        "Проверить регулировку каналов RGB, резкость, насыщенность, оттенок и уровни чёрного. Опрос не меняет настройки монитора."
+                        L10n.text(
+                            "Проверить регулировку каналов RGB, резкость, насыщенность, оттенок и уровни чёрного. Опрос не меняет настройки монитора.",
+                            "Check for RGB gain, sharpness, saturation, hue, and black level controls. This check won’t change your monitor settings."
+                        )
                     )
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    Button("Проверить и настроить…") {
+                    Button(L10n.text("Проверить и настроить…", "Check for Controls…")) {
                         extended = true
                         refreshGeneration += 1
                     }
@@ -320,7 +367,10 @@ private struct MonitorPanel: View {
                 snapshot?.readings[code] = change.actual
                 if change.actual == nil {
                     pollSeconds = 0
-                    notice = "Команда отправлена. Результат не подтверждён, так как связь с монитором могла прерваться."
+                    notice = L10n.text(
+                        "Команда отправлена. Результат не подтверждён, так как связь с монитором могла прерваться.",
+                        "Command sent. The connection to the monitor may have been interrupted, so the change couldn’t be confirmed."
+                    )
                 }
             } catch {
                 self.error = error.localizedDescription
@@ -333,7 +383,7 @@ private struct MonitorPanel: View {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        panel.prompt = "Проверить"
+        panel.prompt = L10n.text("Проверить", "Validate")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         file = nil
         fileError = nil
@@ -342,7 +392,9 @@ private struct MonitorPanel: View {
             defer { try? handle.close() }
             let bytes = try handle.read(upToCount: 128 * 256 + 1) ?? Data()
             guard let edid = EDID(data: bytes) else {
-                fileError = "Нужен двоичный файл EDID с заголовком и базовым блоком размером 128 байт."
+                fileError = L10n.text(
+                    "Нужен двоичный файл EDID с заголовком и базовым блоком размером 128 байт.",
+                    "Choose a binary EDID file with a valid header and a 128-byte base block.")
                 return
             }
             file = edid
@@ -361,6 +413,7 @@ private struct MonitorSlider: View {
 
     var body: some View {
         let value = draft ?? Double(reading.current)
+        let percent = String(format: L10n.text("%.0f %%", "%.0f%%"), value * 100 / Double(reading.maximum))
         HStack {
             Text(code.label).frame(width: 138, alignment: .leading)
             Slider(
@@ -369,8 +422,8 @@ private struct MonitorSlider: View {
             ) { editing in
                 self.editing = editing
                 if !editing, let draft, UInt16(draft) != reading.current { commit(UInt16(draft)) }
-            }.accessibilityLabel(code.label)
-            Text(String(format: "%.0f %%", value * 100 / Double(reading.maximum)))
+            }.accessibilityLabel(code.label).accessibilityValue(percent)
+            Text(percent)
                 .monospacedDigit().frame(width: 50, alignment: .trailing)
         }
     }
@@ -385,27 +438,45 @@ private struct EDIDCard: View {
         GroupBox {
             VStack(alignment: .leading, spacing: 9) {
                 HStack {
-                    Label(fromFile ? "EDID из файла" : "EDID монитора", systemImage: "doc.text.magnifyingglass")
-                        .font(.headline)
+                    Label(
+                        fromFile
+                            ? L10n.text("EDID из файла", "EDID from File") : L10n.text("EDID монитора", "Monitor EDID"),
+                        systemImage: "doc.text.magnifyingglass"
+                    )
+                    .font(.headline)
                     Spacer()
-                    if !fromFile { Button("Сохранить EDID…", action: save) }
+                    if !fromFile { Button(L10n.text("Сохранить EDID…", "Save EDID…"), action: save) }
                 }
                 Divider()
-                LabeledContent("Версия", value: "\(edid.version) · \(edid.data.count) байт")
                 LabeledContent(
-                    "Модель", value: "\(edid.manufacturer) · \(edid.name ?? String(format: "0x%04X", edid.id.model))")
+                    L10n.text("Версия", "Version"),
+                    value: L10n.text(
+                        "\(edid.version) · \(edid.data.count) байт", "\(edid.version) · \(edid.data.count) bytes"))
+                LabeledContent(
+                    L10n.text("Модель", "Model"),
+                    value: "\(edid.manufacturer) · \(edid.name ?? String(format: "0x%04X", edid.id.model))")
                 if let serial = edid.serialLabel ?? (edid.id.serial > 0 ? String(edid.id.serial) : nil) {
-                    LabeledContent("Серийный номер", value: serial)
+                    LabeledContent(L10n.text("Серийный номер", "Serial Number"), value: serial)
                 }
-                if let size = edid.dimensions { LabeledContent("Размер панели", value: size) }
-                if let timing = edid.firstTiming { LabeledContent("Первый подробный режим", value: timing) }
+                if let size = edid.dimensions { LabeledContent(L10n.text("Размер панели", "Panel Size"), value: size) }
+                if let timing = edid.firstTiming {
+                    LabeledContent(L10n.text("Первый подробный режим", "First Detailed Timing"), value: timing)
+                }
                 if !edid.features.isEmpty {
-                    LabeledContent("Возможности CTA", value: edid.features.joined(separator: " · "))
+                    LabeledContent(
+                        L10n.text("Возможности CTA", "CTA Capabilities"), value: edid.features.joined(separator: " · "))
                 }
-                LabeledContent("Дополнительные блоки", value: "\(edid.data.count / 128 - 1) из \(edid.extensionCount)")
+                LabeledContent(
+                    L10n.text("Дополнительные блоки", "Extension Blocks"),
+                    value: L10n.text(
+                        "\(edid.data.count / 128 - 1) из \(edid.extensionCount)",
+                        "\(edid.data.count / 128 - 1) of \(edid.extensionCount)"))
                 let valid = edid.validBase && edid.validExtensions
                 Label(
-                    valid ? "Контрольные суммы верны" : "Неполные данные или неверная контрольная сумма",
+                    valid
+                        ? L10n.text("Контрольные суммы верны", "Checksums are valid")
+                        : L10n.text(
+                            "Неполные данные или неверная контрольная сумма", "Incomplete data or invalid checksum"),
                     systemImage: valid ? "checkmark.circle" : "exclamationmark.triangle"
                 )
                 .foregroundStyle(valid ? Color.secondary : .orange).font(.callout)

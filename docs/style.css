@@ -85,7 +85,7 @@ h1 span { color: var(--mint); background: linear-gradient(103deg,#86f5ce 3%,#52e
 .compat b, .metadata b { font-weight: 400; color: #71878d }
 .stage { width: 100%; container-type: inline-size }
 .scene { width: 100%; aspect-ratio: 1.45; position: relative; isolation: isolate; font-size: 16px; font-size: 2.5cqw }
-.aura { position: absolute; inset: -10% -4% -4% -12%; z-index: -1; background: radial-gradient(ellipse 50% 49% at 52% 49%, #2cfbe64f 8%, transparent 100%) }
+.aura { position: absolute; inset: -10% -3% -4% -12%; z-index: -1; background: radial-gradient(ellipse 50% 49% at 52% 49%, #2cfbe64f 8%, transparent 100%) }
 .scene::after { content: ""; z-index: -1; position: absolute; width: 90%; height: 7%; bottom: 1%; right: 0; border-radius: 50%; background: #01060b; filter: blur(1em); opacity: .7 }
 .desk-device { position: absolute; width: 84.5%; left: 10%; top: 2%; height: 91% }
 .desktop, .lid {
@@ -257,3 +257,24 @@ footer { border-top:1px solid var(--line); padding-block:27px 40px; color:var(--
 }
 @media(prefers-reduced-motion:no-preference){html { scroll-behavior:smooth }}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after { transition:none!important }}
+
+.nav-tools, .language { display:flex; align-items:center }
+.nav-tools { gap:24px }
+.language { gap:7px; color:#cbdbdf; min-height:40px }
+.language .icon { width:17px; height:17px }
+.language:hover { color:var(--mint) }
+@media(min-width:881px){ :lang(en) h1 { font-size:clamp(50px,5.55vw,76px) } }
+@media(max-width:770px){ .sections { display:none } }
+@media(max-width:540px){
+  .nav-tools { gap:15px; font-size:14px }
+  :lang(en) h1 { font-size:clamp(38px,12.7vw,64px) }
+}
+@media(max-width:420px){
+  .nav-tools { gap:12px }
+  .repo { gap:5px; padding:8px 10px }
+  .repo .external, .language .icon { display:none }
+}
+@media(max-width:350px){
+  .repo .icon { display:none }
+  .navigation .brand { font-size:18px; gap:4px }
+}

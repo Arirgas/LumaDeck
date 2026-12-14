@@ -1,3 +1,4 @@
+import LumaLanguage
 import AppKit
 import IOKit
 import LightBridge
@@ -162,18 +163,22 @@ final class PanelControls: ObservableObject {
     func setDither(_ value: Bool, for id: ID) {
         errors[id] = nil
         guard let node = PanelNode.locate(id), let current = node.snapshot.dithering else {
-            errors[id] = "Драйвер не сообщает состояние дизеринга."
+            errors[id] = L10n.text(
+                "Драйвер не сообщает состояние дизеринга.", "The driver doesn’t report whether dithering is on.")
             return
         }
         let key = node.snapshot.registryID
         if let prior = changes[id], !prior.owns(current, node: key) {
             changes[id] = nil
-            errors[id] = "Состояние изменилось вне LumaDeck. Повторите выбор."
+            errors[id] = L10n.text(
+                "Состояние изменилось вне LumaDeck. Повторите выбор.",
+                "The setting changed outside LumaDeck. Make your selection again.")
             return
         }
         guard value != current else { return }
         guard node.setDithering(value) else {
-            errors[id] = "Драйвер не подтвердил изменение дизеринга."
+            errors[id] = L10n.text(
+                "Драйвер не подтвердил изменение дизеринга.", "The driver didn’t confirm the change to dithering.")
             return
         }
         let original = changes[id]?.original ?? current
@@ -196,17 +201,17 @@ final class PanelControls: ObservableObject {
         guard let node = PanelNode.locate(id), let bounds = range(node.snapshot, id: id), bounds.contains(nits),
             let level = node.snapshot.level, level <= 1000
         else {
-            errors[id] = "Доступный диапазон подсветки изменился."
+            errors[id] = L10n.text("Доступный диапазон подсветки изменился.", "The available backlight range changed.")
             return
         }
         let key = node.snapshot.registryID
         if let prior = levels[id], !prior.owns(level, node: key) {
             levels[id] = nil
-            errors[id] = "Подсветкой управляет macOS."
+            errors[id] = L10n.text("Подсветкой управляет macOS.", "macOS is controlling the backlight.")
             return
         }
         guard node.setBacklight(nits) else {
-            errors[id] = "Драйвер отклонил запрос яркости."
+            errors[id] = L10n.text("Драйвер отклонил запрос яркости.", "The driver rejected the brightness request.")
             return
         }
         let original = levels[id]?.original ?? level
@@ -221,7 +226,9 @@ final class PanelControls: ObservableObject {
                             lease.owns(node.snapshot.level, node: node.snapshot.registryID)
                         else {
                             levels[id] = nil
-                            errors[id] = "Драйвер не подтвердил уровень или его изменила macOS."
+                            errors[id] = L10n.text(
+                                "Драйвер не подтвердил уровень или его изменила macOS.",
+                                "The driver didn’t confirm the level, or macOS changed it.")
                             continue
                         }
                         if range(node.snapshot, id: id)?.contains(lease.applied) != true { restoreLevel(id) }
@@ -237,7 +244,8 @@ final class PanelControls: ObservableObject {
             lease.owns(node.snapshot.level, node: node.snapshot.registryID)
         else { return }
         guard let cap = node.snapshot.cap, node.setBacklight(min(cap, lease.original)) else {
-            errors[id] = "Верните яркость системным регулятором."
+            errors[id] = L10n.text(
+                "Верните яркость системным регулятором.", "Restore brightness using the macOS brightness control.")
             return
         }
     }
@@ -246,7 +254,9 @@ final class PanelControls: ObservableObject {
         restoreLevel(id)
         guard let lease = changes[id], let node = PanelNode.locate(id) else { return }
         if lease.owns(node.snapshot.dithering, node: node.snapshot.registryID), !node.setDithering(lease.original) {
-            errors[id] = "Не удалось восстановить дизеринг. Повторите сброс."
+            errors[id] = L10n.text(
+                "Не удалось восстановить дизеринг. Повторите сброс.",
+                "Couldn’t restore dithering. Try resetting it again.")
             return
         }
         changes[id] = nil

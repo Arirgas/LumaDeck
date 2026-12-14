@@ -1,3 +1,4 @@
+import LumaLanguage
 import AppKit
 import ApplicationServices
 import Combine
@@ -112,16 +113,20 @@ final class MediaKeys {
             detach()
             preferences.missingAccess = true
             preferences.note =
-                "Разрешите управление в «Конфиденциальность и безопасность» → «Универсальный доступ», затем вернитесь в LumaDeck."
+                L10n.text(
+                    "Разрешите управление в «Конфиденциальность и безопасность» → «Универсальный доступ», затем вернитесь в LumaDeck.",
+                    "Allow LumaDeck in System Settings → Privacy & Security → Accessibility, then return to the app.")
             return
         }
         guard preferences.brightness || (preferences.volume && deck.mixer.isActive) else {
             detach()
-            preferences.note = "После запуска микшера клавиши звука будут управлять им."
+            preferences.note = L10n.text(
+                "После запуска микшера клавиши звука будут управлять им.",
+                "Start the mixer to control its volume with the media keys.")
             return
         }
         if let port, CGEvent.tapIsEnabled(tap: port) {
-            preferences.note = "Управление включено."
+            preferences.note = L10n.text("Управление включено.", "Media key control is on.")
             return
         }
         detach()
@@ -140,19 +145,22 @@ final class MediaKeys {
                     return consumed ? nil : Unmanaged.passUnretained(event)
                 }, userInfo: Unmanaged.passUnretained(self).toOpaque())
         else {
-            preferences.note = "macOS не разрешила управление клавишами. Проверьте доступ и перезапустите приложение."
+            preferences.note = L10n.text(
+                "macOS не разрешила управление клавишами. Проверьте доступ и перезапустите приложение.",
+                "macOS blocked media key control. Check Accessibility access, then reopen LumaDeck.")
             return
         }
         guard let runLoop = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0) else {
             CFMachPortInvalidate(tap)
-            preferences.note = "Не удалось подключить обработчик клавиш."
+            preferences.note = L10n.text(
+                "Не удалось подключить обработчик клавиш.", "Couldn’t start media key control.")
             return
         }
         port = tap
         source = runLoop
         CFRunLoopAddSource(CFRunLoopGetMain(), runLoop, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
-        preferences.note = "Управление включено."
+        preferences.note = L10n.text("Управление включено.", "Media key control is on.")
     }
 
     private func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
@@ -164,7 +172,8 @@ final class MediaKeys {
                 if timedOut {
                     self.reconcile()
                 } else {
-                    self.preferences.note = "macOS остановила управление клавишами."
+                    self.preferences.note = L10n.text(
+                        "macOS остановила управление клавишами.", "macOS stopped media key control.")
                 }
             }
             return false
@@ -199,18 +208,27 @@ struct MediaKeySettings: View {
     @ObservedObject private var controls = MediaPreferences.shared
     var body: some View {
         Surface {
-            Label("Аппаратные клавиши", systemImage: "keyboard").font(.headline)
-            Toggle("Яркость выбранного дисплея", isOn: $controls.brightness).toggleStyle(.switch)
-            Toggle("Громкость и выключение звука в микшере", isOn: $controls.volume).toggleStyle(.switch)
+            Label(L10n.text("Аппаратные клавиши", "Media Keys"), systemImage: "keyboard").font(.headline)
+            Toggle(
+                L10n.text("Яркость выбранного дисплея", "Use brightness keys for the selected display"),
+                isOn: $controls.brightness
+            ).toggleStyle(.switch)
+            Toggle(
+                L10n.text("Громкость и выключение звука в микшере", "Use volume and mute keys for the mixer"),
+                isOn: $controls.volume
+            ).toggleStyle(.switch)
             Text(
-                "При выключенном микшере клавиши звука остаются у macOS. Сочетания с ⌘, ⇧, ⌥ и ⌃ сохраняют системное действие. Обычные клавиши и текст не считываются."
+                L10n.text(
+                    "При выключенном микшере клавиши звука остаются у macOS. Сочетания с ⌘, ⇧, ⌥ и ⌃ сохраняют системное действие. Обычные клавиши и текст не считываются.",
+                    "When the mixer is off, macOS handles volume keys. Shortcuts with ⌘, ⇧, ⌥, or ⌃ keep their usual behavior. LumaDeck doesn’t read ordinary keystrokes or text."
+                )
             )
             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let note = controls.note {
                 Text(note).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 HStack {
                     if controls.missingAccess {
-                        Button("Открыть универсальный доступ") {
+                        Button(L10n.text("Открыть универсальный доступ", "Open Accessibility Settings")) {
                             if let url = URL(
                                 string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
                             {
@@ -218,7 +236,7 @@ struct MediaKeySettings: View {
                             }
                         }
                     }
-                    Button("Проверить доступ") { controls.owner?.reconcile() }
+                    Button(L10n.text("Проверить доступ", "Check Access")) { controls.owner?.reconcile() }
                 }
             }
         }

@@ -1,3 +1,4 @@
+import LumaLanguage
 import AppKit
 import Combine
 import CoreAudio
@@ -42,7 +43,7 @@ private final class MixerEngine: @unchecked Sendable {
 
     func start(on device: AudioDeviceID) -> OSStatus {
         guard let storage else { return OSStatus(LDMixUnavailable) }
-        return LDAudioStart(storage, device)
+        return LDAudioStart(storage, device, L10n.isEnglish)
     }
 
     func cancel() {
@@ -78,7 +79,7 @@ public final class AudioMixer: ObservableObject {
     @Published public private(set) var isActive = false
     @Published public private(set) var starting = false
     @Published private(set) var available = false
-    @Published private(set) var outputName = "Системный выход"
+    @Published private(set) var outputName = L10n.text("Системный выход", "System Output")
     @Published private(set) var rate = 0.0
     @Published private(set) var notice: String?
     @Published private(set) var peak = 0.0
@@ -142,7 +143,7 @@ public final class AudioMixer: ObservableObject {
         var sampleRate: Double = 0
         let status = LDAudioInspect(&device, &sampleRate)
         output = device
-        outputName = Self.name(device) ?? "Системный выход"
+        outputName = Self.name(device) ?? L10n.text("Системный выход", "System Output")
         rate = sampleRate
         available = status == noErr
         notice = available ? nil : Self.describe(status)
@@ -151,18 +152,22 @@ public final class AudioMixer: ObservableObject {
     func start() {
         guard !isActive, !starting else { return }
         guard Bundle.main.object(forInfoDictionaryKey: "NSAudioCaptureUsageDescription") != nil else {
-            notice = "Для обработки звука запустите собранное приложение LumaDeck.app."
+            notice = L10n.text(
+                "Для обработки звука запустите собранное приложение LumaDeck.app.",
+                "Open LumaDeck.app to process audio.")
             return
         }
         let expected = output
         refresh()
         guard available else { return }
         guard output == expected else {
-            notice = "Выход изменился. Проверьте устройство перед включением."
+            notice = L10n.text(
+                "Выход изменился. Проверьте устройство перед включением.",
+                "The audio output changed. Check the selected device before turning on audio processing.")
             return
         }
         guard let candidate = MixerEngine(rate: rate, controls: settings.controls) else {
-            notice = "Не удалось подготовить обработку звука."
+            notice = L10n.text("Не удалось подготовить обработку звука.", "Couldn’t prepare audio processing.")
             return
         }
         candidate.apply(settings)
@@ -173,7 +178,10 @@ public final class AudioMixer: ObservableObject {
         let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
             Task { @MainActor in
                 guard let self, self.generation == token else { return }
-                self.stop(message: "Системный выход изменился. Обработка остановлена.")
+                self.stop(
+                    message: L10n.text(
+                        "Системный выход изменился. Обработка остановлена.",
+                        "Audio processing stopped because the system output changed."))
             }
         }
         let result = AudioObjectAddPropertyListenerBlock(
@@ -181,7 +189,9 @@ public final class AudioMixer: ObservableObject {
         guard result == noErr else {
             starting = false
             engine = nil
-            notice = "Не удалось отслеживать смену аудиовыхода. Обработка выключена."
+            notice = L10n.text(
+                "Не удалось отслеживать смену аудиовыхода. Обработка выключена.",
+                "Audio processing is off because LumaDeck couldn’t monitor changes to the audio output.")
             return
         }
         outputListener = listener
@@ -189,7 +199,12 @@ public final class AudioMixer: ObservableObject {
         stopOnSleep = workspace.publisher(for: NSWorkspace.willSleepNotification)
             .merge(with: workspace.publisher(for: NSWorkspace.sessionDidResignActiveNotification))
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.stop(message: "Обработка остановлена при приостановке сеанса.") }
+            .sink { [weak self] _ in
+                self?.stop(
+                    message: L10n.text(
+                        "Обработка остановлена при приостановке сеанса.",
+                        "Audio processing stopped when your session became inactive."))
+            }
         Task { [weak self] in
             let status = await Task.detached(priority: .userInitiated) { candidate.start(on: expected) }.value
             guard let self else { candidate.close(); return }
@@ -240,7 +255,7 @@ public final class AudioMixer: ObservableObject {
         peak = 0
         if starting {
             engine?.cancel()
-            notice = message ?? "Запуск отменён."
+            notice = message ?? L10n.text("Запуск отменён.", "Startup canceled.")
             return
         }
         let status = engine?.close() ?? noErr
@@ -253,7 +268,10 @@ public final class AudioMixer: ObservableObject {
     private func reportCleanup(_ status: OSStatus) {
         if status != noErr {
             notice =
-                "Core Audio не подтвердил отключение (код \(status)). Завершите LumaDeck, чтобы освободить аудиоустройства."
+                L10n.text(
+                    "Core Audio не подтвердил отключение (код \(status)). Завершите LumaDeck, чтобы освободить аудиоустройства.",
+                    "Core Audio couldn’t confirm that the mixer disconnected (code \(status)). Quit LumaDeck to release the audio devices."
+                )
         }
     }
 
@@ -271,20 +289,39 @@ public final class AudioMixer: ObservableObject {
 
     private static func describe(_ status: OSStatus) -> String {
         switch Int(status) {
-        case LDMixUnsupported: return "Система не предоставила идентификатор аудиопотока."
-        case LDMixNoOutput: return "Системный аудиовыход недоступен."
+        case LDMixUnsupported:
+            return L10n.text(
+                "Система не предоставила идентификатор аудиопотока.", "macOS didn’t provide an audio stream ID.")
+        case LDMixNoOutput:
+            return L10n.text("Системный аудиовыход недоступен.", "The system audio output is unavailable.")
         case LDMixHasInput:
-            return "Для исключения микрофона выберите устройство только с выходом, например HDMI или DisplayPort."
-        case LDMixOutputChanged: return "Системный выход изменился. Обработка остановлена."
+            return L10n.text(
+                "Для исключения микрофона выберите устройство только с выходом, например HDMI или DisplayPort.",
+                "To keep the microphone out of the mix, select an output-only device such as HDMI or DisplayPort.")
+        case LDMixOutputChanged:
+            return L10n.text(
+                "Системный выход изменился. Обработка остановлена.",
+                "Audio processing stopped because the system output changed.")
         case LDMixFormat, LDMixBadBuffer:
             return
-                "Требуется совместимый выход с двумя или более каналами PCM Float32 и стабильной частотой дискретизации."
+                L10n.text(
+                    "Требуется совместимый выход с двумя или более каналами PCM Float32 и стабильной частотой дискретизации.",
+                    "Select a compatible output with at least two channels of 32-bit floating-point PCM audio and a stable sample rate."
+                )
         case LDMixProcessUnavailable:
-            return "Не удалось исключить LumaDeck из обработки. Для предотвращения обратной связи звук не перехвачен."
-        case LDMixUnavailable: return "Для обработки системного звука требуется macOS 14.2 или новее."
-        case LDMixCancelled: return "Запуск отменён."
+            return L10n.text(
+                "Не удалось исключить LumaDeck из обработки. Для предотвращения обратной связи звук не перехвачен.",
+                "LumaDeck couldn’t exclude its own audio from the mix. Audio capture stayed off to prevent feedback.")
+        case LDMixUnavailable:
+            return L10n.text(
+                "Для обработки системного звука требуется macOS 14.2 или новее.",
+                "System audio processing requires macOS 14.2 or later.")
+        case LDMixCancelled: return L10n.text("Запуск отменён.", "Startup canceled.")
         default:
-            return "Core Audio вернул ошибку \(status). Проверьте устройство и разрешение на запись системного звука."
+            return L10n.text(
+                "Core Audio вернул ошибку \(status). Проверьте устройство и разрешение на запись системного звука.",
+                "Core Audio returned error \(status). Check the audio device and allow LumaDeck to record system audio."
+            )
         }
     }
 }

@@ -1,3 +1,4 @@
+import LumaLanguage
 import AppKit
 import MetalKit
 import SwiftUI
@@ -70,12 +71,12 @@ final class WhiteReference: ObservableObject {
         guard let screen = NSScreen.forLight(display),
             screen.maximumPotentialExtendedDynamicRangeColorComponentValue > 1,
             CGDisplayIsInMirrorSet(display) == 0
-        else { warning = "Нет запаса EDR."; return }
+        else { warning = L10n.text("Нет запаса EDR.", "No EDR headroom is available."); return }
         let area = screen.visibleFrame
         let width = min(560, area.width * 0.65)
         let rect = NSRect(x: area.midX - width / 2, y: area.minY + 24, width: width, height: 60).integral
         guard let view = Swatches(area: NSRect(origin: .zero, size: rect.size)) else {
-            warning = "Не удалось создать шкалу Metal."
+            warning = L10n.text("Не удалось создать шкалу Metal.", "Couldn’t create the Metal test pattern.")
             return
         }
         let layer = EffectPanel(frame: rect)
@@ -123,24 +124,34 @@ struct ReferenceView: View {
         VStack(alignment: .leading, spacing: 8) {
             if model.id == id {
                 HStack {
-                    Text("Шкала белого")
+                    Text(L10n.text("Шкала белого", "White Test"))
+                    let gain =
+                        model.gain.formatted(
+                            .number.locale(Locale(identifier: L10n.language)).precision(.fractionLength(2))) + "×"
                     Slider(value: $model.gain, in: 1...2, step: 0.01)
-                    Text("\(model.gain,specifier:"%.2f")×").monospacedDigit()
+                        .accessibilityLabel(L10n.text("Усиление белого", "White level boost"))
+                        .accessibilityValue(gain)
+                    Text(gain).monospacedDigit()
                 }
                 Text(
-                    "Запас EDR сейчас \(model.available,specifier:"%.2f")×. Найдите уровень, на котором два крайних светлых поля ещё различимы. Шкала закроется через 45 секунд."
+                    L10n.text(
+                        "Запас EDR сейчас \(model.available.formatted(.number.locale(Locale(identifier: L10n.language)).precision(.fractionLength(2))))×. Найдите уровень, на котором два крайних светлых поля ещё различимы. Шкала закроется через 45 секунд.",
+                        "Current EDR headroom is \(model.available.formatted(.number.locale(Locale(identifier: L10n.language)).precision(.fractionLength(2))))×. Find the highest level where you can still tell the two brightest patches apart. The test closes in 45 seconds."
+                    )
                 )
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 HStack {
-                    Button("Сохранить предел") {
+                    Button(L10n.text("Сохранить предел", "Save Limit")) {
                         controller.setGainLimit(min(model.available, model.gain), for: id)
                         model.stop()
                     }.disabled(model.gain < 1.01 || model.gain > model.available)
-                    Button("Закрыть") { model.stop() }
+                    Button(L10n.text("Закрыть", "Close")) { model.stop() }
                 }
             } else {
-                Button("Проверить белый без записи экрана") { model.start(id) }
-                    .disabled(controller.settings(id).boost > 1 || controller.live.members[id] != nil)
+                Button(L10n.text("Проверить белый без записи экрана", "Test White Levels Without Screen Recording")) {
+                    model.start(id)
+                }
+                .disabled(controller.settings(id).boost > 1 || controller.live.members[id] != nil)
                 if let warning = model.warning { Text(warning).foregroundStyle(.orange) }
             }
         }.font(.callout)

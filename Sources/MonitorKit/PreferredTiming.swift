@@ -1,3 +1,4 @@
+import LumaLanguage
 import Foundation
 
 /// Only generate a base EDID detailed timing from a progressive CTA mode
@@ -11,7 +12,11 @@ struct PreferredTiming: Hashable, Identifiable {
     private let descriptor: [UInt8]
 
     var id: [UInt8] { descriptor }
-    var title: String { "\(width) × \(height) · \(Double(rate)/65536) Гц · VIC \(vic)" }
+    var title: String {
+        L10n.text(
+            "\(width) × \(height) · \(Double(rate)/65536) Гц · VIC \(vic)",
+            "\(width) × \(height) · \(Double(rate)/65536) Hz · VIC \(vic)")
+    }
 
     private struct Axis {
         let active: Int, blank: Int, front: Int, pulse: Int, total: Int, polarity: Int
@@ -67,11 +72,17 @@ struct PreferredTiming: Hashable, Identifiable {
     func apply(to source: Data, original: Data) throws -> Data {
         try EDIDEditor.validate(source, original: original)
         guard try EDIDEditor.vics(in: original).contains(vic), try EDIDEditor.vics(in: source).contains(vic) else {
-            throw OverrideError("Этот режим отсутствует в списке поддерживаемых режимов EDID.")
+            throw OverrideError(
+                L10n.text(
+                    "Этот режим отсутствует в списке поддерживаемых режимов EDID.",
+                    "This mode isn’t listed in the EDID."))
         }
         var bytes = Array(source)
         guard bytes[54] != 0 || bytes[55] != 0 else {
-            throw OverrideError("В первом блоке EDID нет заменяемого описания развёртки.")
+            throw OverrideError(
+                L10n.text(
+                    "В первом блоке EDID нет заменяемого описания развёртки.",
+                    "The first EDID block has no timing descriptor that can be replaced."))
         }
         var updated = descriptor
         updated[12...14] = bytes[66...68]  // keep panel size in millimeters

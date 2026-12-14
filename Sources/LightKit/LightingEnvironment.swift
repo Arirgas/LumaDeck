@@ -1,3 +1,4 @@
+import LumaLanguage
 import AppKit
 import LightBridge
 import SwiftUI
@@ -142,7 +143,12 @@ final class LightingEnvironment: ObservableObject {
             key == "tone" ? LLSetTrueTone(requested) : LLSetNightShift(requested)
         }
         holding = active
-        warning = ok ? nil : "Проверьте True Tone и Night Shift в настройках дисплея. Не все параметры доступны."
+        warning =
+            ok
+            ? nil
+            : L10n.text(
+                "Проверьте True Tone и Night Shift в настройках дисплея. Не все параметры доступны.",
+                "Check True Tone and Night Shift in Displays settings. Some options are unavailable.")
         controlsChanged?()
     }
 }
@@ -158,48 +164,68 @@ struct LightingEnvironmentView: View {
             VStack(alignment: .leading, spacing: 10) {
                 if let lux = model.lux {
                     HStack {
-                        Text("Освещённость у датчика Mac")
+                        Text(L10n.text("Освещённость у датчика Mac", "Ambient light at the Mac’s sensor"))
                         Spacer()
-                        Text(lux.formatted(.number.precision(.fractionLength(1))) + " лк").monospacedDigit()
+                        Text(
+                            lux.formatted(
+                                .number.locale(Locale(identifier: L10n.language)).precision(.fractionLength(1)))
+                                + L10n.text(" лк", " lx")
+                        ).monospacedDigit()
                     }
                 }
                 if model.lux != nil || model.curves[id] != nil {
                     Toggle(
-                        "Затемнять этот экран при слабом свете",
+                        L10n.text("Затемнять этот экран при слабом свете", "Dim this display in low light"),
                         isOn: Binding(
                             get: { model.curves[id] != nil },
                             set: { model.setCurve($0 ? RoomCurve() : nil, id: id) }))
                     if let curve = model.curves[id] {
                         HStack {
-                            Text("В темноте").frame(width: 110, alignment: .leading)
+                            Text(L10n.text("В темноте", "In darkness")).frame(width: 110, alignment: .leading)
                             Slider(value: parameter(\.maximumDimming), in: 0...0.8, step: 0.01).accessibilityLabel(
-                                "Максимум затемнения")
-                            Text("\(Int((100*curve.maximumDimming).rounded())) %").monospacedDigit().frame(
+                                L10n.text("Максимум затемнения", "Maximum dimming"))
+                            Text(
+                                L10n.text(
+                                    "\(Int((100*curve.maximumDimming).rounded())) %",
+                                    "\(Int((100*curve.maximumDimming).rounded()))%")
+                            ).monospacedDigit().frame(
                                 width: 74, alignment: .trailing)
                         }
                         HStack {
-                            Text("Без затемнения").frame(width: 110, alignment: .leading)
+                            Text(L10n.text("Без затемнения", "No dimming")).frame(width: 110, alignment: .leading)
                             Slider(value: parameter(\.daytimeLux), in: 10...2000, step: 10).accessibilityLabel(
-                                "Яркая комната")
-                            Text("\(Int(curve.daytimeLux)) лк").monospacedDigit().frame(width: 74, alignment: .trailing)
+                                L10n.text("Яркая комната", "Bright room"))
+                            Text(L10n.text("\(Int(curve.daytimeLux)) лк", "\(Int(curve.daytimeLux)) lx"))
+                                .monospacedDigit().frame(width: 74, alignment: .trailing)
                         }
                         Text(
                             model.lux == nil
-                                ? "Датчик недоступен. Затемнение по освещённости приостановлено."
-                                : "Дополнительное программное затемнение без регулировки подсветки."
+                                ? L10n.text(
+                                    "Датчик недоступен. Затемнение по освещённости приостановлено.",
+                                    "Ambient dimming is paused because the light sensor is unavailable.")
+                                : L10n.text(
+                                    "Дополнительное программное затемнение без регулировки подсветки.",
+                                    "Adds software dimming without changing the backlight.")
                         )
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     Divider()
                 }
                 Toggle(
-                    "При внешнем HDR временно отключать True Tone и Night Shift",
+                    L10n.text(
+                        "При внешнем HDR временно отключать True Tone и Night Shift",
+                        "Pause True Tone and Night Shift when external displays use HDR"),
                     isOn: Binding(get: { model.hdrEnabled }, set: { model.setHDR($0) }))
                 if model.hdrEnabled {
                     Text(
                         model.holding
-                            ? "Активен HDR. Прежние настройки вернутся после выключения HDR на всех внешних дисплеях."
-                            : "Правило действует для всего Mac до сна или выхода из приложения."
+                            ? L10n.text(
+                                "Активен HDR. Прежние настройки вернутся после выключения HDR на всех внешних дисплеях.",
+                                "HDR is on. LumaDeck will restore the previous settings when HDR is off on all external displays."
+                            )
+                            : L10n.text(
+                                "Правило действует для всего Mac до сна или выхода из приложения.",
+                                "This rule applies to your entire Mac until it goes to sleep or you quit LumaDeck.")
                     )
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
@@ -210,7 +236,10 @@ struct LightingEnvironmentView: View {
             .font(.callout).toggleStyle(.switch).controlSize(.small)
             .padding(9).frame(maxWidth: .infinity, alignment: .leading)
         } label: {
-            Label("Освещение и внешний HDR", systemImage: "sun.max.trianglebadge.exclamationmark").font(.headline)
+            Label(
+                L10n.text("Освещение и внешний HDR", "Ambient Light & External HDR"),
+                systemImage: "sun.max.trianglebadge.exclamationmark"
+            ).font(.headline)
         }
         .onAppear { model.visible(token, true) }
         .onDisappear { model.visible(token, false) }

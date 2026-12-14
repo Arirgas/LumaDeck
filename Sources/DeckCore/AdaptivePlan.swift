@@ -1,11 +1,35 @@
+import LumaLanguage
 import Foundation
 
 public struct Placement: Codable, Identifiable, Equatable, Sendable {
     public enum Side: String, Codable, CaseIterable, Sendable {
         case leading = "Слева", trailing = "Справа", top = "Сверху", bottom = "Снизу"
+        public var title: String {
+            switch self {
+            case .leading: return L10n.text(rawValue, "Left")
+            case .trailing: return L10n.text(rawValue, "Right")
+            case .top: return L10n.text(rawValue, "Above")
+            case .bottom: return L10n.text(rawValue, "Below")
+            }
+        }
+        public var relativeTitle: String {
+            switch self {
+            case .leading: return L10n.text("слева от", "left of")
+            case .trailing: return L10n.text("справа от", "right of")
+            case .top: return L10n.text("сверху от", "above")
+            case .bottom: return L10n.text("снизу от", "below")
+            }
+        }
     }
     public enum Orientation: String, Codable, CaseIterable, Sendable {
         case any = "Любая", landscape = "Альбомная", portrait = "Портретная"
+        public var title: String {
+            switch self {
+            case .any: return L10n.text(rawValue, "Any")
+            case .landscape: return L10n.text(rawValue, "Landscape")
+            case .portrait: return L10n.text(rawValue, "Portrait")
+            }
+        }
     }
     public var id = UUID()
     public var target: String
@@ -20,7 +44,7 @@ public struct Placement: Codable, Identifiable, Equatable, Sendable {
     public func origin(reference: CGRect, size: CGSize) throws -> CGPoint {
         guard (0...1).contains(edge), (0...1).contains(anchor), min(size.width, size.height) > 0,
             min(reference.width, reference.height) > 0
-        else { throw DisplayError("Некорректные точки привязки.") }
+        else { throw DisplayError(L10n.text("Некорректные точки привязки.", "The anchor points are invalid.")) }
         let y = reference.minY + (reference.height * anchor - size.height * edge).rounded()
         let x = reference.minX + (reference.width * anchor - size.width * edge).rounded()
         switch side {
@@ -41,10 +65,15 @@ public enum AdaptivePlan {
         func frame(_ key: String) throws -> CGRect {
             if let result = completed[key] { return result }
             guard visiting.insert(key).inserted else {
-                throw DisplayError("Правила положения образуют цикл. Измените опорный экран.")
+                throw DisplayError(
+                    L10n.text(
+                        "Правила положения образуют цикл. Измените опорный экран.",
+                        "The placement rules form a loop. Choose a different reference display."))
             }
             defer { visiting.remove(key) }
-            guard var original = frames[key] else { throw DisplayError("Опорный экран отключён.") }
+            guard var original = frames[key] else {
+                throw DisplayError(L10n.text("Опорный экран отключён.", "The reference display is disconnected."))
+            }
             let orientation: Placement.Orientation = original.width >= original.height ? .landscape : .portrait
             let candidates = rules.filter { $0.target == key && frames[$0.base] != nil }
             if let rule = candidates.first(where: { $0.orientation == orientation })
@@ -55,7 +84,10 @@ public enum AdaptivePlan {
                 let sharedX = min(original.maxX, base.maxX) - max(original.minX, base.minX)
                 let sharedY = min(original.maxY, base.maxY) - max(original.minY, base.minY)
                 guard max(sharedX, sharedY) > 0 else {
-                    throw DisplayError("Края дисплеев должны иметь общий участок для указателя.")
+                    throw DisplayError(
+                        L10n.text(
+                            "Края дисплеев должны иметь общий участок для указателя.",
+                            "The displays must share part of an edge so the pointer can move between them."))
                 }
             }
             completed[key] = original
@@ -67,7 +99,10 @@ public enum AdaptivePlan {
             for (other, rect) in completed where other != key {
                 let intersection = value.intersection(rect)
                 guard intersection.isNull || intersection.isEmpty else {
-                    throw DisplayError("Дисплеи перекрываются. Измените точки привязки.")
+                    throw DisplayError(
+                        L10n.text(
+                            "Дисплеи перекрываются. Измените точки привязки.",
+                            "The displays overlap. Adjust the anchor points."))
                 }
             }
         }

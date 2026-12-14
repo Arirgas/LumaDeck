@@ -1,3 +1,4 @@
+import LumaLanguage
 import AppKit
 import SwiftUI
 import Carbon.HIToolbox
@@ -75,7 +76,10 @@ enum LumaDeck {
         Self.currentDeck = deck
         control = ControlPort(deck)
         if control == nil {
-            deck.logEvent("Канал управления занят. Закройте второй экземпляр LumaDeck и откройте приложение заново.")
+            deck.logEvent(
+                L10n.text(
+                    "Канал управления занят. Закройте второй экземпляр LumaDeck и откройте приложение заново.",
+                    "The control channel is busy. Quit the other copy of LumaDeck, then reopen the app."))
         }
         deck.start()
         media.start(deck: deck, action: { [weak self] id in self?.action(id) })
@@ -89,17 +93,24 @@ enum LumaDeck {
         let menu = NSMenu()
         let appItem = menu.addItem(withTitle: "LumaDeck", action: nil, keyEquivalent: "")
         let appMenu = NSMenu()
-        let quick = appMenu.addItem(withTitle: "Быстрые настройки", action: #selector(toggleMenu), keyEquivalent: "b")
+        let quick = appMenu.addItem(
+            withTitle: L10n.text("Быстрые настройки", "Quick Settings"), action: #selector(toggleMenu),
+            keyEquivalent: "b")
         quick.target = self
-        appMenu.addItem(withTitle: "Закрыть окно", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         appMenu.addItem(
-            withTitle: "Завершить LumaDeck", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+            withTitle: L10n.text("Закрыть окно", "Close Window"), action: #selector(NSWindow.performClose(_:)),
+            keyEquivalent: "w")
+        appMenu.addItem(
+            withTitle: L10n.text("Завершить LumaDeck", "Quit LumaDeck"), action: #selector(NSApplication.terminate(_:)),
+            keyEquivalent: "q")
         appItem.submenu = appMenu
-        let edit = menu.addItem(withTitle: "Правка", action: nil, keyEquivalent: "")
-        let editing = NSMenu(title: "Правка")
+        let edit = menu.addItem(withTitle: L10n.text("Правка", "Edit"), action: nil, keyEquivalent: "")
+        let editing = NSMenu(title: L10n.text("Правка", "Edit"))
         for (title, action, key) in [
-            ("Отменить", "undo:", "z"), ("Вырезать", "cut:", "x"), ("Копировать", "copy:", "c"),
-            ("Вставить", "paste:", "v"), ("Выделить всё", "selectAll:", "a"),
+            (L10n.text("Отменить", "Undo"), "undo:", "z"), (L10n.text("Вырезать", "Cut"), "cut:", "x"),
+            (L10n.text("Копировать", "Copy"), "copy:", "c"),
+            (L10n.text("Вставить", "Paste"), "paste:", "v"),
+            (L10n.text("Выделить всё", "Select All"), "selectAll:", "a"),
         ] {
             editing.addItem(withTitle: title, action: Selector(action), keyEquivalent: key)
         }
@@ -202,7 +213,7 @@ enum LumaDeck {
         let win = NSPanel(
             contentRect: .init(x: 0, y: 0, width: 482, height: 630),
             styleMask: [.titled, .closable, .resizable, .utilityWindow], backing: .buffered, defer: false)
-        win.title = "Пульт · " + screen.name
+        win.title = L10n.text("Пульт · ", "Remote · ") + screen.name
         win.contentView = NSHostingView(
             rootView: PinnedRemote(displayID: screen.id, key: screen.key).environmentObject(deck))
         win.contentMinSize = NSSize(width: 426, height: 360)
@@ -246,7 +257,9 @@ enum LumaDeck {
                     return noErr
                 }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &eventHandler)
             guard installed == noErr, eventHandler != nil else {
-                deck.message = "Не удалось подключить обработчик сочетаний клавиш."
+                deck.message = L10n.text(
+                    "Не удалось подключить обработчик сочетаний клавиш.",
+                    "Couldn’t start the keyboard shortcut handler.")
                 return
             }
         }
@@ -257,7 +270,9 @@ enum LumaDeck {
                 let code = UInt32(exactly: action.binding.code),
                 let modifiers = UInt32(exactly: action.binding.modifier)
             else {
-                deck.message = "Проверьте сочетание для «\(action.label)» в настройках."
+                deck.message = L10n.text(
+                    "Проверьте сочетание для «\(action.label)» в настройках.",
+                    "Check the shortcut for “\(action.label)” in Settings.")
                 continue
             }
             var token: EventHotKeyRef?
@@ -266,7 +281,10 @@ enum LumaDeck {
             guard status == noErr, let token else {
                 routes.discard(key.id)
                 deck.message =
-                    "Не удалось назначить \(ShortcutInput.label(action.binding)) для «\(action.label)». Проверьте конфликты с другими приложениями."
+                    L10n.text(
+                        "Не удалось назначить \(ShortcutInput.label(action.binding)) для «\(action.label)». Проверьте конфликты с другими приложениями.",
+                        "Couldn’t assign \(ShortcutInput.label(action.binding)) to “\(action.label)”. Check whether another app uses this shortcut."
+                    )
                 continue
             }
             shortcuts.append(token)
@@ -302,7 +320,7 @@ enum LumaDeck {
         if id == 5 {
             deck.curtains.clear()
             deck.light.restoreAll()
-            hud("arrow.counterclockwise", "Эффекты сброшены", nil)
+            hud("arrow.counterclockwise", L10n.text("Эффекты сброшены", "Adjustments reset"), nil)
             return
         }
         if deck.preferences.followPointer == true { deck.selectPointerDisplay() }
@@ -312,9 +330,13 @@ enum LumaDeck {
         if id == 10 { show(.monitor); return }
         if id == 11 {
             if let night = deck.light.nightShift(), deck.light.setNightShift(!night) {
-                hud("moon.fill", night ? "Night Shift выключен" : "Night Shift включён", nil)
+                hud(
+                    "moon.fill",
+                    night
+                        ? L10n.text("Night Shift выключен", "Night Shift Off")
+                        : L10n.text("Night Shift включён", "Night Shift On"), nil)
             } else {
-                hud("moon", "Night Shift недоступен", nil)
+                hud("moon", L10n.text("Night Shift недоступен", "Night Shift Unavailable"), nil)
             }
             return
         }
@@ -324,7 +346,7 @@ enum LumaDeck {
             let value = deck.mixer.isMuted ? 0 : deck.mixer.volume
             hud(
                 deck.mixer.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                "Звук  \(Int((value*100).rounded())) %", value)
+                L10n.text("Звук  \(Int((value*100).rounded())) %", "Volume  \(Int((value*100).rounded()))%"), value)
             return
         }
         if id == 15, let s = deck.current { deck.curtains.flip(s); return }
@@ -344,13 +366,15 @@ enum LumaDeck {
         if id == 17 || id == 18 {
             let t = min(9000, max(2500, deck.light.settings(screen.id).temperature + (id == 17 ? -250 : 250)))
             deck.adjust(t, \.temperature, screen)
-            hud("thermometer.medium", "\(Int(t)) К", (t - 2500) / 6500)
+            hud("thermometer.medium", L10n.text("\(Int(t)) К", "\(Int(t)) K"), (t - 2500) / 6500)
             return
         }
         if id == 19 {
             let paths = deck.preferences.displayOptions?[screen.key]?.favoriteICC ?? []
             let ordered = paths.compactMap { path in deck.profiles.first(where: { $0.id == path }) }
-            guard !ordered.isEmpty else { hud("star", "Нет избранных ICC", nil); return }
+            guard !ordered.isEmpty else {
+                hud("star", L10n.text("Нет избранных ICC", "No favorite ICC profiles"), nil); return
+            }
             let next = ((ordered.firstIndex(where: { $0.id == screen.customICC }) ?? -1) + 1) % ordered.count
             deck.changeICC(screen, url: ordered[next].url)
             return
@@ -358,7 +382,11 @@ enum LumaDeck {
         if id == 20 {
             let minutes = deck.tools.until == nil ? 60 : 0
             deck.tools.prevent(for: minutes, deck: deck)
-            hud("moon.zzz", minutes > 0 ? "Без сна на час" : "Таймер снят", nil)
+            hud(
+                "moon.zzz",
+                minutes > 0
+                    ? L10n.text("Без сна на час", "Display sleep paused for one hour")
+                    : L10n.text("Таймер снят", "Timer canceled"), nil)
             return
         }
         if id == 21 { deck.applyAdaptive(automatic: false); return }
@@ -368,7 +396,7 @@ enum LumaDeck {
             if screen.hdr >= 0 {
                 deck.changeHDR(screen, to: screen.hdr == 0)
             } else {
-                hud("display", "HDR недоступен", nil)
+                hud("display", L10n.text("HDR недоступен", "HDR unavailable"), nil)
             }
             return
         }
@@ -377,13 +405,22 @@ enum LumaDeck {
             deck.adjust(deck.light.brightness(screen.id) + (id == 1 ? 0.05 : -0.05), \.brightness, screen)
             let value = deck.light.brightness(screen.id)
             if deck.preferences.showNits == true, let nits = deck.light.nits(screen.id) {
-                hud("sun.max.fill", "Яркость ≈ \(Int(nits.rounded())) нит", value)
+                hud(
+                    "sun.max.fill",
+                    L10n.text(
+                        "Яркость ≈ \(Int(nits.rounded())) нит",
+                        "Brightness ≈ \(Int(nits.rounded())) \(nits.rounded() == 1 ? "nit" : "nits")"), value)
             } else {
-                hud("sun.max.fill", "Яркость  \(Int((value*100).rounded())) %", value)
+                hud(
+                    "sun.max.fill",
+                    L10n.text("Яркость  \(Int((value*100).rounded())) %", "Brightness  \(Int((value*100).rounded()))%"),
+                    value)
             }
         } else {
             let sizes = screen.sizes.filter { deck.hasStar($0, for: screen) }
-            guard !sizes.isEmpty else { hud("star", "Нет избранных режимов", nil); return }
+            guard !sizes.isEmpty else {
+                hud("star", L10n.text("Нет избранных режимов", "No favorite display modes"), nil); return
+            }
             let index = sizes.firstIndex { $0 == screen.current?.size } ?? (id == 3 ? 0 : -1)
             let next = (index + (id == 3 ? -1 : 1) + sizes.count) % sizes.count
             if let mode = screen.mode(for: sizes[next]) { deck.useMode(mode, screen: screen) }

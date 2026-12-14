@@ -1,3 +1,4 @@
+import LumaLanguage
 import AppKit
 import Combine
 import CoreImage
@@ -25,7 +26,7 @@ private final class FilterCanvas: MTKView {
 
     init(screen: NSScreen, image: LiveImage) throws {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue()
-        else { throw LiveError("Для живых фильтров требуется Metal.") }
+        else { throw LiveError(L10n.text("Для живых фильтров требуется Metal.", "Live filters require Metal.")) }
         self.image = image
         let edr = screen.maximumPotentialExtendedDynamicRangeColorComponentValue > 1
         outputSpace = CGColorSpace(name: edr ? CGColorSpace.extendedLinearSRGB : CGColorSpace.sRGB)!
@@ -39,7 +40,9 @@ private final class FilterCanvas: MTKView {
         super.init(frame: NSRect(origin: .zero, size: screen.frame.size), device: device)
         colorPixelFormat = edr ? .rgba16Float : .bgra8Unorm
         colorspace = outputSpace
-        guard let metal = layer as? CAMetalLayer else { throw LiveError("Слой Metal недоступен.") }
+        guard let metal = layer as? CAMetalLayer else {
+            throw LiveError(L10n.text("Слой Metal недоступен.", "The Metal layer is unavailable."))
+        }
         metal.isOpaque = false
         metal.wantsExtendedDynamicRangeContent = edr
         framebufferOnly = false
@@ -123,7 +126,10 @@ private final class LiveDisplay {
         screenID = display.displayID
         dimensions = screen.convertRectToBacking(screen.frame).size
         guard dimensions.width > 0, dimensions.height > 0, dimensions.width * dimensions.height <= 36_000_000 else {
-            throw LiveError("Для живых фильтров выберите режим до 36 мегапикселей.")
+            throw LiveError(
+                L10n.text(
+                    "Для живых фильтров выберите режим до 36 мегапикселей.",
+                    "For live filters, choose a display mode with no more than 36 megapixels."))
         }
         panel = EffectPanel(frame: screen.frame)
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
@@ -133,7 +139,10 @@ private final class LiveDisplay {
         let settings: SCStreamConfiguration
         if hdr {
             guard #available(macOS 15.0, *), screen.maximumPotentialExtendedDynamicRangeColorComponentValue > 1 else {
-                throw LiveError("Для потока HDR нужны macOS 15 и диапазон EDR на каждом экране.")
+                throw LiveError(
+                    L10n.text(
+                        "Для потока HDR нужны macOS 15 и диапазон EDR на каждом экране.",
+                        "HDR capture requires macOS 15 or later and EDR support on every display."))
             }
             settings = SCStreamConfiguration(preset: .captureHDRStreamLocalDisplay)
             settings.pixelFormat = kCVPixelFormatType_64RGBAHalf
@@ -264,14 +273,23 @@ final class LiveDesktop: ObservableObject {
         let ids = Set(targets).sorted()
         guard ids.contains(id), ids.count <= 4,
             ids.allSatisfy({ members[$0] == nil && screen($0) != nil && CGDisplayIsInMirrorSet($0) == 0 })
-        else { warning = "Выберите до четырёх свободных экранов без видеоповтора."; return }
+        else {
+            warning = L10n.text(
+                "Выберите до четырёх свободных экранов без видеоповтора.",
+                "Select up to four available displays with mirroring turned off.");
+            return
+        }
         if hdr && !ids.allSatisfy({ (screen($0)?.maximumPotentialExtendedDynamicRangeColorComponentValue ?? 1) > 1 }) {
-            warning = "Для потока HDR нужен дополнительный динамический диапазон на каждом экране группы."
+            warning = L10n.text(
+                "Для потока HDR нужен дополнительный динамический диапазон на каждом экране группы.",
+                "HDR capture requires EDR headroom on every display in the group.")
             return
         }
         guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
             warning =
-                "Разрешите запись экрана для LumaDeck в настройках конфиденциальности macOS и перезапустите приложение."
+                L10n.text(
+                    "Разрешите запись экрана для LumaDeck в настройках конфиденциальности macOS и перезапустите приложение.",
+                    "Allow LumaDeck to record the screen in Privacy & Security settings, then quit and reopen the app.")
             return
         }
         let generation = UUID()
@@ -288,7 +306,10 @@ final class LiveDesktop: ObservableObject {
                 try Task.checkCancellation()
                 let ownPID = ProcessInfo.processInfo.processIdentifier
                 guard let owner = content.applications.first(where: { $0.processID == ownPID }) else {
-                    throw LiveError("Не удалось исключить окна LumaDeck из захвата.")
+                    throw LiveError(
+                        L10n.text(
+                            "Не удалось исключить окна LumaDeck из захвата.",
+                            "Couldn’t exclude LumaDeck windows from screen capture."))
                 }
                 // Exclude the whole process, including any subsequently created
                 // overlay. Only pre-existing regular UI windows are exceptions.
@@ -301,7 +322,12 @@ final class LiveDesktop: ObservableObject {
                 for target in ids {
                     guard let display = content.displays.first(where: { $0.displayID == target }),
                         let currentScreen = screen(target)
-                    else { throw LiveError("Экран отключён или недоступен для записи.") }
+                    else {
+                        throw LiveError(
+                            L10n.text(
+                                "Экран отключён или недоступен для записи.",
+                                "The display is disconnected or unavailable for capture."))
+                    }
                     let filter = SCContentFilter(
                         display: display, excludingApplications: [owner], exceptingWindows: exceptions)
                     let output = try LiveDisplay(
@@ -310,12 +336,17 @@ final class LiveDesktop: ObservableObject {
                         guard let self else { return }
                         if session == generation && preparing { cancelStart() }
                         stop(target)
-                        warning = "Поток остановлен. Рабочий стол снова виден без фильтра."
+                        warning = L10n.text(
+                            "Поток остановлен. Рабочий стол снова виден без фильтра.",
+                            "Capture stopped. Your desktop is visible again without the filter.")
                     }
                     outputs[target] = output
                     try await output.stream.startCapture()
                     try Task.checkCancellation()
-                    guard output.check(currentScreen) else { throw LiveError("Конфигурация экранов изменилась.") }
+                    guard output.check(currentScreen) else {
+                        throw LiveError(
+                            L10n.text("Конфигурация экранов изменилась.", "The display configuration changed."))
+                    }
                 }
                 let until = Date().addingTimeInterval(15)
                 for (target, output) in outputs {
@@ -343,7 +374,7 @@ final class LiveDesktop: ObservableObject {
     private func check() {
         if NSEvent.modifierFlags.contains([.control, .option]) {
             stopAll()
-            warning = "Фильтры остановлены сочетанием ⌃⌥."
+            warning = L10n.text("Фильтры остановлены сочетанием ⌃⌥.", "Live filters stopped when you pressed ⌃⌥.")
             return
         }
         for (id, output) in screens {
@@ -358,7 +389,11 @@ final class LiveDesktop: ObservableObject {
                 stop(id)
                 warning =
                     expired
-                    ? "Время примерки истекло." : "Фильтр снят из-за изменения режима, нагрева или отсутствия кадров."
+                    ? L10n.text("Время примерки истекло.", "The preview ended.")
+                    : L10n.text(
+                        "Фильтр снят из-за изменения режима, нагрева или отсутствия кадров.",
+                        "The filter stopped because the display mode changed, your Mac got too warm, or no frames arrived."
+                    )
                 continue
             }
         }

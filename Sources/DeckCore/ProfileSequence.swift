@@ -1,3 +1,4 @@
+import LumaLanguage
 import Foundation
 
 /// A missing field leaves that part of the display unchanged. An empty
@@ -33,12 +34,19 @@ public enum ProfileStep: Equatable, Sendable {
         let expected = Set(keys)
         guard !keys.isEmpty, expected.count == keys.count, online.count == keys.count, Set(online) == expected,
             Set(entries.keys).isSubset(of: expected)
-        else { throw DisplayError("Для расширенного профиля нужен тот же комплект дисплеев.") }
+        else {
+            throw DisplayError(
+                L10n.text(
+                    "Для расширенного профиля нужен тот же комплект дисплеев.",
+                    "This advanced profile requires the same set of displays."))
+        }
         var rotate = [Self](), presets = [Self](), hdr = [Self](), color = [Self]()
         for key in keys {
             guard let item = entries[key] else { continue }
             if let value = item.rotation {
-                guard [0, 90, 180, 270].contains(value) else { throw DisplayError("Неверный угол поворота.") }
+                guard [0, 90, 180, 270].contains(value) else {
+                    throw DisplayError(L10n.text("Неверный угол поворота.", "Invalid rotation angle."))
+                }
                 rotate.append(.rotate(key, value))
             }
             if let name = item.preset { presets.append(.preset(key, name)) }

@@ -1,3 +1,4 @@
+import LumaLanguage
 import AppKit
 import DeckCore
 import SwiftUI
@@ -46,9 +47,13 @@ final class HTTPConsole: ObservableObject {
         item.setString(server.token, forType: .string)
         item.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
         item.setData(Data(), forType: .init("org.nspasteboard.TransientType"))
-        guard board.writeObjects([item]) else { status = "Не удалось скопировать токен."; return }
+        guard board.writeObjects([item]) else {
+            status = L10n.text("Не удалось скопировать токен.", "Couldn’t copy the token."); return
+        }
         copiedAt = board.changeCount
-        status = "Токен скопирован. Через минуту он будет удалён из буфера обмена."
+        status = L10n.text(
+            "Токен скопирован. Через минуту он будет удалён из буфера обмена.",
+            "Token copied. It will be cleared from the clipboard in one minute.")
         expiry = Task { @MainActor [weak self] in
             do { try await Task.sleep(for: .seconds(60)) } catch { return }
             self?.clearToken()
@@ -69,7 +74,8 @@ final class HTTPConsole: ObservableObject {
         failed = false
         do {
             if line.trimmingCharacters(in: .whitespacesAndNewlines) == "help" {
-                result = """
+                result = L10n.text(
+                    """
                     Только чтение
                     status · profiles · virtuals · state ID · signal ID
 
@@ -82,13 +88,29 @@ final class HTTPConsole: ObservableObject {
                     night|tone|ambient|hdr ID on|off
                     mode ID "код режима" · preset ID номер
                     profile UUID · virtual UUID
+                    """,
                     """
+                    Read-only commands
+                    status · profiles · virtuals · state ID · signal ID
+
+                    Commands that change settings
+                    light ID 1…100 · dim ID 0…90
+                    temperature ID 2500…9000 · nits ID number
+                    contrast ID 60…150 · gamma ID 60…180
+                    red|green|blue ID 50…125 · tint ID −100…100
+                    boost ID 100…200 · reset ID
+                    night|tone|ambient|hdr ID on|off
+                    mode ID "mode ID" · preset ID number
+                    profile UUID · virtual UUID
+                    """)
                 return
             }
             let command = try HTTPCommand(line: line)
             guard command.readOnly || deck.preferences.allowRemote == true else {
                 failed = true
-                result = "Изменения выключены. Разрешите команды изменения настроек в разделе «Автоматизация»."
+                result = L10n.text(
+                    "Изменения выключены. Разрешите команды изменения настроек в разделе «Автоматизация».",
+                    "Changes are disabled. Allow control from other apps in Automation.")
                 return
             }
             let value = try deck.runCommand(command.arguments)
@@ -120,13 +142,18 @@ private struct ConsoleControls: View {
 
     var body: some View {
         Surface {
-            Label("Консоль LumaDeck", systemImage: "chevron.left.forwardslash.chevron.right").font(.headline)
+            Label(
+                L10n.text("Консоль LumaDeck", "LumaDeck Console"),
+                systemImage: "chevron.left.forwardslash.chevron.right"
+            ).font(.headline)
             HStack {
-                TextField("status или LumaDeck ctl status", text: $console.line)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(.body, design: .monospaced))
-                    .onSubmit { console.run(deck) }
-                Button("Выполнить") { console.run(deck) }.glassAction(prominent: true)
+                TextField(
+                    L10n.text("status или LumaDeck ctl status", "status or LumaDeck ctl status"), text: $console.line
+                )
+                .textFieldStyle(.roundedBorder)
+                .font(.system(.body, design: .monospaced))
+                .onSubmit { console.run(deck) }
+                Button(L10n.text("Выполнить", "Run")) { console.run(deck) }.glassAction(prominent: true)
                     .disabled(console.line.isEmpty)
             }
             HStack {
@@ -136,7 +163,7 @@ private struct ConsoleControls: View {
                     }.buttonStyle(.link)
                 }
                 Spacer()
-                Menu("Состояние экрана") {
+                Menu(L10n.text("Состояние экрана", "Display Status")) {
                     ForEach(deck.available) { screen in
                         Button("\(screen.name) · \(screen.id)") {
                             console.line = "state \(screen.id)"
@@ -156,8 +183,12 @@ private struct ConsoleControls: View {
                 .frame(minHeight: 65, maxHeight: 165)
                 .background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 9))
             }
-            Text("Принимаются команды LumaDeck. Консоль доступна и без HTTP-сервера.")
-                .font(.callout).foregroundStyle(.secondary)
+            Text(
+                L10n.text(
+                    "Принимаются команды LumaDeck. Консоль доступна и без HTTP-сервера.",
+                    "Enter a LumaDeck command. The console works even when the HTTP server is off.")
+            )
+            .font(.callout).foregroundStyle(.secondary)
         }
         Surface {
             Toggle(
@@ -167,27 +198,38 @@ private struct ConsoleControls: View {
                         if enabled { console.start(deck) } else { console.stop() }
                     })
             ) {
-                Label("Локальный HTTP-сервер", systemImage: "network").font(.headline)
+                Label(L10n.text("Локальный HTTP-сервер", "Local HTTP Server"), systemImage: "network").font(.headline)
             }.toggleStyle(.switch)
             if let address = console.address {
                 Text(address).font(.system(.body, design: .monospaced)).textSelection(.enabled)
                 HStack {
-                    Button("Скопировать токен") { console.copyToken() }.glassAction()
-                    Button("Сменить токен и порт") {
+                    Button(L10n.text("Скопировать токен", "Copy Token")) { console.copyToken() }.glassAction()
+                    Button(L10n.text("Сменить токен и порт", "Generate New Token and Port")) {
                         console.stop(); console.start(deck)
                     }.glassAction()
                 }
                 Text(
                     deck.preferences.allowRemote == true
-                        ? "Чтение и изменение настроек доступны по токену. Передавайте токен только доверенным программам."
-                        : "Доступно только чтение. Для изменений действует общий переключатель управления из других программ."
+                        ? L10n.text(
+                            "Чтение и изменение настроек доступны по токену. Передавайте токен только доверенным программам.",
+                            "Apps with the token can read and change settings. Share it only with apps you trust.")
+                        : L10n.text(
+                            "Доступно только чтение. Для изменений действует общий переключатель управления из других программ.",
+                            "Read-only access. To allow changes, enable control from other apps in Automation.")
                 )
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Text("POST · application/json · Authorization: Bearer <токен> · [\"status\"]")
-                    .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                Text(
+                    L10n.text(
+                        "POST · application/json · Authorization: Bearer <токен> · [\"status\"]",
+                        "POST · application/json · Authorization: Bearer <token> · [\"status\"]")
+                )
+                .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
             } else {
                 Text(
-                    "Сервер принимает запросы на этом Mac по адресу 127.0.0.1. При каждом включении выдаётся новый токен. После перезапуска приложения сервер выключен."
+                    L10n.text(
+                        "Сервер принимает запросы на этом Mac по адресу 127.0.0.1. При каждом включении выдаётся новый токен. После перезапуска приложения сервер выключен.",
+                        "The server listens only on this Mac at 127.0.0.1. Each start generates a new token. The server stays off when you reopen LumaDeck."
+                    )
                 )
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }

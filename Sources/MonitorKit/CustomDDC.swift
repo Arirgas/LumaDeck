@@ -1,3 +1,4 @@
+import LumaLanguage
 import SwiftUI
 
 /// The label and control type are shared. Each monitor gets its own VCP
@@ -75,7 +76,10 @@ struct DDCLibrary: Codable {
                 !definitions.contains(where: { $0.id != feature.id && $0.designation == alias })
             else {
                 throw OverrideError(
-                    "Для CLI нужно уникальное имя до 32 знаков. Начните со строчной латинской буквы. Допускаются цифры, дефис и подчёркивание."
+                    L10n.text(
+                        "Для CLI нужно уникальное имя до 32 знаков. Начните со строчной латинской буквы. Допускаются цифры, дефис и подчёркивание.",
+                        "Enter a unique command-line name of up to 32 characters. Start with a lowercase letter (a–z). You can also use numbers, hyphens, and underscores."
+                    )
                 )
             }
         }
@@ -117,12 +121,16 @@ struct CustomDDC: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Свои регуляторы").font(.headline)
+                Text(L10n.text("Свои регуляторы", "Custom Controls")).font(.headline)
                 Spacer()
-                Button("Создать…") { draft = DDCFeature() }.disabled(controls.isEmpty)
+                Button(L10n.text("Создать…", "New…")) { draft = DDCFeature() }.disabled(controls.isEmpty)
             }
-            Text("Название и тип общие для всех экранов. Код и диапазон выбираются отдельно для каждого монитора.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(
+                L10n.text(
+                    "Название и тип общие для всех экранов. Код и диапазон выбираются отдельно для каждого монитора.",
+                    "The name and type apply to all displays. Choose a separate code and range for each monitor.")
+            )
+            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             ForEach(library.definitions) { feature in
                 let link = library.mapping(feature, on: displayKey)
                 HStack {
@@ -139,25 +147,37 @@ struct CustomDDC: View {
                     } else {
                         Text(feature.title).lineLimit(1)
                         Spacer()
-                        Text(link == nil ? "Не назначен" : (link?.enabled == true ? "Недоступен" : "Выключен"))
-                            .foregroundStyle(.secondary)
+                        Text(
+                            link == nil
+                                ? L10n.text("Не назначен", "Unassigned")
+                                : (link?.enabled == true
+                                    ? L10n.text("Недоступен", "Unavailable") : L10n.text("Выключен", "Disabled"))
+                        )
+                        .foregroundStyle(.secondary)
                     }
                     Menu {
-                        Button(link == nil ? "Назначить…" : "Изменить…") { draft = feature }.disabled(controls.isEmpty)
+                        Button(link == nil ? L10n.text("Назначить…", "Assign…") : L10n.text("Изменить…", "Edit…")) {
+                            draft = feature
+                        }.disabled(controls.isEmpty)
                         if let link {
-                            Button(link.enabled ? "Выключить" : "Включить") {
+                            Button(link.enabled ? L10n.text("Выключить", "Disable") : L10n.text("Включить", "Enable")) {
                                 guard let code = VCP(rawValue: link.code), let reading = readings[code] else { return }
                                 var next = link
                                 next.enabled.toggle()
                                 update { try? $0.save(feature, mapping: next, on: displayKey, reading: reading) }
                             }.disabled(VCP(rawValue: link.code).flatMap { readings[$0] }.map(link.valid) != true)
-                            Button("Убрать с этого монитора") { update { $0.unlink(feature, on: displayKey) } }
+                            Button(L10n.text("Убрать с этого монитора", "Remove from This Monitor")) {
+                                update { $0.unlink(feature, on: displayKey) }
+                            }
                         }
-                        Button("Удалить везде…", role: .destructive) { removing = feature }
+                        Button(L10n.text("Удалить везде…", "Delete Everywhere…"), role: .destructive) {
+                            removing = feature
+                        }
                     } label: {
                         Image(systemName: "ellipsis.circle")
                     }
                     .menuStyle(.borderlessButton).fixedSize()
+                    .accessibilityLabel(L10n.text("Параметры «\(feature.title)»", "Options for \(feature.title)"))
                 }
             }
         }
@@ -173,14 +193,17 @@ struct CustomDDC: View {
             }
         }
         .alert(
-            "Удалить регулятор со всех дисплеев?",
+            L10n.text("Удалить регулятор со всех дисплеев?", "Delete this control from all displays?"),
             isPresented: Binding(
                 get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing
         ) { feature in
-            Button("Отмена", role: .cancel) {}
-            Button("Удалить", role: .destructive) { update { $0.remove(feature) } }
+            Button(L10n.text("Отмена", "Cancel"), role: .cancel) {}
+            Button(L10n.text("Удалить", "Delete"), role: .destructive) { update { $0.remove(feature) } }
         } message: { feature in
-            Text("«\(feature.title)» и все его назначения будут удалены. Параметры мониторов не изменятся.")
+            Text(
+                L10n.text(
+                    "«\(feature.title)» и все его назначения будут удалены. Параметры мониторов не изменятся.",
+                    "This deletes “\(feature.title)” and all its assignments. Your monitor settings won’t change."))
         }
     }
 
@@ -201,15 +224,17 @@ private struct ConfiguredControl: View {
 
     var body: some View {
         let value = draft ?? mapping.position(reading.current)
-        Image(systemName: definition.icon).frame(width: 18).foregroundStyle(.secondary)
+        Image(systemName: definition.icon).frame(width: 18).foregroundStyle(.secondary).accessibilityHidden(true)
         Text(definition.title).frame(maxWidth: 145, alignment: .leading).lineLimit(1)
         if definition.command == true {
             Spacer()
-            Button("Применить · \(mapping.end)") { commit(mapping.end) }.disabled(reading.current == mapping.end)
+            Button(L10n.text("Применить · \(mapping.end)", "Apply · \(mapping.end)")) { commit(mapping.end) }.disabled(
+                reading.current == mapping.end)
         } else if definition.toggle {
             Spacer()
             if ![mapping.start, mapping.end].contains(reading.current) {
-                Text("Сейчас \(reading.current)").foregroundStyle(.secondary)
+                Text(L10n.text("Сейчас \(reading.current)", "Current value · \(reading.current)")).foregroundStyle(
+                    .secondary)
             }
             Toggle(
                 definition.title,
@@ -223,6 +248,7 @@ private struct ConfiguredControl: View {
                 self.editing = editing
                 if !editing, let draft, let target = mapping.value(draft), target != reading.current { commit(target) }
             }.accessibilityLabel(definition.title)
+                .accessibilityValue(String(draft.flatMap(mapping.value) ?? reading.current))
             Text(String(draft.flatMap(mapping.value) ?? reading.current)).monospacedDigit()
                 .frame(width: 48, alignment: .trailing)
             if let neutral = mapping.neutral {
@@ -232,8 +258,9 @@ private struct ConfiguredControl: View {
                     Image(systemName: "arrow.uturn.backward")
                 }
                 .disabled(neutral == reading.current)
-                .help("Вернуть значение \(neutral)")
-                .accessibilityLabel("Вернуть \(definition.title) к \(neutral)")
+                .help(L10n.text("Вернуть значение \(neutral)", "Reset to \(neutral)"))
+                .accessibilityLabel(
+                    L10n.text("Вернуть \(definition.title) к \(neutral)", "Reset \(definition.title) to \(neutral)"))
             }
         }
     }
@@ -272,23 +299,23 @@ private struct DDCCustomEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Регулятор DDC/CI").font(.headline)
-            TextField("Название", text: $feature.title)
+            Text(L10n.text("Регулятор DDC/CI", "DDC/CI Control")).font(.headline)
+            TextField(L10n.text("Название", "Name"), text: $feature.title)
             HStack {
-                Image(systemName: feature.icon).frame(width: 18)
+                Image(systemName: feature.icon).frame(width: 18).accessibilityHidden(true)
                 TextField(
-                    "Значок SF Symbols",
+                    L10n.text("Значок SF Symbols", "SF Symbol name"),
                     text: Binding(get: { feature.symbol ?? "" }, set: { feature.symbol = $0.isEmpty ? nil : $0 }))
             }
             TextField(
-                "Имя CLI без @ (необязательно)",
+                L10n.text("Имя CLI без @ (необязательно)", "Command-line name without @ (optional)"),
                 text: Binding(get: { feature.designation ?? "" }, set: { feature.designation = $0.isEmpty ? nil : $0 }))
-            Picker("Тип", selection: $feature.kind) {
-                Text("Ползунок").tag(0)
-                Text("Переключатель").tag(1)
-                Text("Кнопка").tag(2)
+            Picker(L10n.text("Тип", "Type"), selection: $feature.kind) {
+                Text(L10n.text("Ползунок", "Slider")).tag(0)
+                Text(L10n.text("Переключатель", "Switch")).tag(1)
+                Text(L10n.text("Кнопка", "Button")).tag(2)
             }.pickerStyle(.segmented)
-            Picker("Команда", selection: $code) {
+            Picker(L10n.text("Команда", "Command"), selection: $code) {
                 ForEach(codes, id: \.self) { Text("\($0.label) · \($0.hex)").tag($0) }
             }.onChange(of: code) { _, next in
                 start = "0"
@@ -297,39 +324,55 @@ private struct DDCCustomEditor: View {
                 sensitivity = 0
             }
             if let reading = readings[code] {
-                Text("Сейчас \(reading.current) · максимум \(reading.maximum)").foregroundStyle(.secondary)
+                Text(
+                    L10n.text(
+                        "Сейчас \(reading.current) · максимум \(reading.maximum)",
+                        "Current value · \(reading.current) of \(reading.maximum)")
+                ).foregroundStyle(.secondary)
             }
             if feature.command == true {
-                LabeledContent("Значение кнопки") { TextField("Значение", text: $end).frame(width: 90) }
+                LabeledContent(L10n.text("Значение кнопки", "Button Value")) {
+                    TextField(L10n.text("Значение", "Value"), text: $end).frame(width: 90)
+                }
             } else {
                 HStack {
-                    Text(feature.toggle ? "Выкл." : "Слева")
-                    TextField("Начало", text: $start)
-                    Text(feature.toggle ? "Вкл." : "Справа")
-                    TextField("Конец", text: $end)
+                    Text(feature.toggle ? L10n.text("Выкл.", "Off") : L10n.text("Слева", "Left"))
+                    TextField(L10n.text("Начало", "Start"), text: $start)
+                    Text(feature.toggle ? L10n.text("Вкл.", "On") : L10n.text("Справа", "Right"))
+                    TextField(L10n.text("Конец", "End"), text: $end)
                 }
                 Text(
-                    "Задайте два разных значения в пределах шкалы монитора. Для обратной шкалы укажите большее значение первым."
+                    L10n.text(
+                        "Задайте два разных значения в пределах шкалы монитора. Для обратной шкалы укажите большее значение первым.",
+                        "Enter two different values within the monitor’s range. To reverse the scale, enter the larger value first."
+                    )
                 )
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             if feature.kind == 0 {
                 HStack {
-                    Text("Возврат к")
-                    TextField("Не задано", text: $neutral)
-                    Button("Текущее") { neutral = readings[code].map { String($0.current) } ?? "" }
+                    Text(L10n.text("Возврат к", "Reset to"))
+                    TextField(L10n.text("Не задано", "Not set"), text: $neutral)
+                    Button(L10n.text("Текущее", "Use Current")) {
+                        neutral = readings[code].map { String($0.current) } ?? ""
+                    }
                 }
-                Stepper("Изгиб шкалы · \(sensitivity)", value: $sensitivity, in: -10...10)
+                Stepper(
+                    L10n.text("Изгиб шкалы · \(sensitivity)", "Slider curve · \(sensitivity)"), value: $sensitivity,
+                    in: -10...10)
                 Text(
-                    "При нуле шкала линейная. Положительные значения дают больше точности слева, отрицательные — справа."
+                    L10n.text(
+                        "При нуле шкала линейная. Положительные значения дают больше точности слева, отрицательные — справа.",
+                        "At zero, the slider is linear. Positive values give finer control on the left, negative values on the right."
+                    )
                 )
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             if let error { Text(error).font(.callout).foregroundStyle(.orange) }
             HStack {
                 Spacer()
-                Button("Отмена") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Сохранить") { submit() }.keyboardShortcut(.defaultAction)
+                Button(L10n.text("Отмена", "Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(L10n.text("Сохранить", "Save")) { submit() }.keyboardShortcut(.defaultAction)
             }
         }.textFieldStyle(.roundedBorder).padding(20).frame(width: 390)
     }
@@ -341,7 +384,9 @@ private struct DDCCustomEditor: View {
             let a = UInt16(start), let b = UInt16(end), let reading = readings[code],
             feature.kind != 0 || neutral.isEmpty || UInt16(neutral) != nil
         else {
-            error = "Введите название до 48 знаков и целые значения."
+            error = L10n.text(
+                "Введите название до 48 знаков и целые значения.",
+                "Enter a name of up to 48 characters and use whole numbers for the values.")
             return
         }
         do {

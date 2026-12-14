@@ -1,4 +1,5 @@
 import AppKit
+import LumaLanguage
 
 @MainActor
 private final class PictureCommand: NSMenuItem {
@@ -19,29 +20,35 @@ extension CaptureSession {
     /// lifetime of the menu. No shortcut is installed outside the preview.
     func pictureMenu(_ other: [CaptureSession]) -> NSMenu {
         let menu = NSMenu(title: title)
-        menu.addItem(PictureCommand(frozen ? "Продолжить" : "Стоп-кадр") { self.toggleFreeze() })
         menu.addItem(
-            PictureCommand("Отразить по горизонтали", checked: effects.mirrored) {
+            PictureCommand(frozen ? L10n.text("Продолжить", "Resume") : L10n.text("Стоп-кадр", "Pause")) {
+                self.toggleFreeze()
+            })
+        menu.addItem(
+            PictureCommand(L10n.text("Отразить по горизонтали", "Flip Horizontally"), checked: effects.mirrored) {
                 self.effects.mirrored.toggle()
             })
         menu.addItem(
-            PictureCommand("Отразить по вертикали", checked: effects.flipVertical) {
+            PictureCommand(L10n.text("Отразить по вертикали", "Flip Vertically"), checked: effects.flipVertical) {
                 self.effects.flipVertical.toggle()
             })
         menu.addItem(
-            PictureCommand("Повернуть на 90°") {
+            PictureCommand(L10n.text("Повернуть на 90°", "Rotate 90° Clockwise")) {
                 self.effects.turn = VideoTurn(rawValue: (self.effects.turn.rawValue + 90) % 360) ?? .none
             })
         menu.addItem(
-            PictureCommand("Ближайший пиксель", checked: effects.nearest) {
+            PictureCommand(L10n.text("Ближайший пиксель", "Nearest Neighbor"), checked: effects.nearest) {
                 self.effects.nearest.toggle()
             })
-        menu.addItem(PictureCommand("Обвести область кадра…") { self.beginCrop() })
-        menu.addItem(PictureCommand("Показать весь кадр") { self.effects.crop = FrameMargins() })
+        menu.addItem(PictureCommand(L10n.text("Обвести область кадра…", "Select Crop Area…")) { self.beginCrop() })
+        menu.addItem(
+            PictureCommand(L10n.text("Показать весь кадр", "Show Full Frame")) { self.effects.crop = FrameMargins() })
         if request.targetID == 0 && (window.tabbedWindows?.count ?? 0) <= 1 {
             menu.addItem(
                 PictureCommand(
-                    window.styleMask.contains(.fullScreen) ? "Выйти из полноэкранного режима" : "На весь экран"
+                    window.styleMask.contains(.fullScreen)
+                        ? L10n.text("Выйти из полноэкранного режима", "Exit Full Screen")
+                        : L10n.text("На весь экран", "Enter Full Screen")
                 ) {
                     self.togglePictureFullScreen()
                 })
@@ -51,28 +58,38 @@ extension CaptureSession {
             let tabbed = (window.tabbedWindows?.count ?? 0) > 1
             if !tabbed {
                 menu.addItem(
-                    PictureCommand("Скрыть заголовок", checked: style.hideTitle) {
+                    PictureCommand(L10n.text("Скрыть заголовок", "Hide Title Bar"), checked: style.hideTitle) {
                         self.style.hideTitle.toggle()
                     })
             }
-            menu.addItem(PictureCommand("Закрепить положение", checked: style.lock) { self.style.lock.toggle() })
             menu.addItem(
-                PictureCommand("Зафиксировать размер", checked: style.fixedSize) { self.style.fixedSize.toggle() })
-            menu.addItem(PictureCommand("Тень", checked: style.shadow) { self.style.shadow.toggle() })
+                PictureCommand(L10n.text("Закрепить положение", "Lock Window Position"), checked: style.lock) {
+                    self.style.lock.toggle()
+                })
+            menu.addItem(
+                PictureCommand(L10n.text("Зафиксировать размер", "Lock Window Size"), checked: style.fixedSize) {
+                    self.style.fixedSize.toggle()
+                })
+            menu.addItem(
+                PictureCommand(L10n.text("Тень", "Show Shadow"), checked: style.shadow) { self.style.shadow.toggle() })
             let levels = NSMenu()
             for level in PiPLevel.allCases {
                 levels.addItem(
-                    PictureCommand(level.rawValue, checked: level == style.level) { self.style.level = level })
+                    PictureCommand(level.localizedTitle, checked: level == style.level) { self.style.level = level })
             }
-            let priority = NSMenuItem(title: "Уровень", action: nil, keyEquivalent: "")
+            let priority = NSMenuItem(title: L10n.text("Уровень", "Window Level"), action: nil, keyEquivalent: "")
             priority.submenu = levels
             menu.addItem(priority)
             if !style.fixedSize && !tabbed {
                 let sizes = NSMenu()
                 for scale in [25, 50, 75, 100, 125, 150, 200] {
-                    sizes.addItem(PictureCommand("\(scale) %") { self.window.setPixelScale(CGFloat(scale) / 100) })
+                    sizes.addItem(
+                        PictureCommand(L10n.text("\(scale) %", "\(scale)%")) {
+                            self.window.setPixelScale(CGFloat(scale) / 100)
+                        })
                 }
-                let scaling = NSMenuItem(title: "Масштаб окна", action: nil, keyEquivalent: "")
+                let scaling = NSMenuItem(
+                    title: L10n.text("Масштаб окна", "Window Scale"), action: nil, keyEquivalent: "")
                 scaling.submenu = sizes
                 menu.addItem(scaling)
             }
@@ -83,7 +100,7 @@ extension CaptureSession {
             }
             if !candidates.isEmpty {
                 menu.addItem(
-                    PictureCommand("Собрать во вкладки") {
+                    PictureCommand(L10n.text("Собрать во вкладки", "Merge Windows into Tabs")) {
                         self.prepareForTabs()
                         for session in candidates {
                             session.prepareForTabs()
@@ -93,28 +110,36 @@ extension CaptureSession {
                     })
             }
             if tabbed {
-                menu.addItem(PictureCommand("Обзор вкладок") { self.window.toggleTabOverview(nil) })
-                menu.addItem(PictureCommand("Отделить вкладку") { self.window.moveTabToNewWindow(nil) })
+                menu.addItem(
+                    PictureCommand(L10n.text("Обзор вкладок", "Show All Tabs")) { self.window.toggleTabOverview(nil) })
+                menu.addItem(
+                    PictureCommand(L10n.text("Отделить вкладку", "Move Tab to New Window")) {
+                        self.window.moveTabToNewWindow(nil)
+                    })
             }
             menu.addItem(.separator())
             menu.addItem(
-                PictureCommand("Свернуть") {
+                PictureCommand(L10n.text("Свернуть", "Minimize")) {
                     self.pointer.disable()
                     self.window.miniaturize(nil)
                 })
         }
         if pointer.canReturn {
-            menu.addItem(PictureCommand("Вернуть указатель") { self.pointer.returnCursor() })
+            menu.addItem(
+                PictureCommand(L10n.text("Вернуть указатель", "Return Pointer")) { self.pointer.returnCursor() })
         }
         if pointer.mode != .disabled {
-            menu.addItem(PictureCommand("Отключить управление мышью") { self.pointer.disable() })
+            menu.addItem(
+                PictureCommand(L10n.text("Отключить управление мышью", "Turn Off Pointer Control")) {
+                    self.pointer.disable()
+                })
         }
         menu.addItem(
-            PictureCommand("Скрыть окно") {
+            PictureCommand(L10n.text("Скрыть окно", "Hide Window")) {
                 self.pointer.disable()
                 self.window.orderOut(nil)
             })
-        menu.addItem(PictureCommand("Остановить показ") { self.window.close() })
+        menu.addItem(PictureCommand(L10n.text("Остановить показ", "Stop Stream")) { self.window.close() })
         return menu
     }
 

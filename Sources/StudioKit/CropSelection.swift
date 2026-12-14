@@ -1,4 +1,5 @@
 import AppKit
+import LumaLanguage
 
 extension PointerGeometry {
     /// Drag coordinates use the preview's top-left origin. A projective
@@ -120,8 +121,10 @@ final class CropSelection: NSView {
         }
         let text =
             invalid
-            ? "Выберите область внутри изображения"
-            : "Обведите область   ·   ↩ принять   ·   Esc отменить"
+            ? L10n.text("Выберите область внутри изображения", "Select an area inside the image")
+            : L10n.text(
+                "Обведите область   ·   ↩ принять   ·   Esc отменить",
+                "Drag to select   ·   Return to apply   ·   Esc to cancel")
         let label = NSAttributedString(
             string: text,
             attributes: [

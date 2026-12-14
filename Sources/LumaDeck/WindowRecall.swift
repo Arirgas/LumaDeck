@@ -1,3 +1,4 @@
+import LumaLanguage
 import AppKit
 import ApplicationServices
 import DeckCore
@@ -91,7 +92,9 @@ final class WindowRecall: ObservableObject {
     private func permitted() -> Bool {
         guard !busy, mayRestore() else { return false }
         guard AXIsProcessTrusted() else {
-            message = "Включите универсальный доступ для LumaDeck в настройках macOS."
+            message = L10n.text(
+                "Включите универсальный доступ для LumaDeck в настройках macOS.",
+                "Allow LumaDeck in System Settings → Privacy & Security → Accessibility.")
             return false
         }
         return true
@@ -104,7 +107,8 @@ final class WindowRecall: ObservableObject {
         guard permitted() else { return }
         let desktops = Self.desktops()
         guard WindowDesktop.signature(desktops) != nil else {
-            message = "Не удалось различить подключённые экраны."
+            message = L10n.text(
+                "Не удалось различить подключённые экраны.", "Couldn’t tell the connected displays apart.")
             return
         }
         let tasks: [WindowOwner] = NSWorkspace.shared.runningApplications.compactMap { app in
@@ -116,14 +120,16 @@ final class WindowRecall: ObservableObject {
         }
         let token = generation
         busy = true
-        message = "Проверяю доступные окна…"
+        message = L10n.text("Проверяю доступные окна…", "Looking for available windows…")
         Task {
             defer { busy = false }
             let windows = await Task.detached(priority: .userInitiated) {
                 WindowAccess.collect(tasks, salt: salt)
             }.value
             guard generation == token, Self.desktops() == desktops, mayRestore(), AXIsProcessTrusted() else {
-                message = "Экраны или права доступа изменились. Повторите операцию."
+                message = L10n.text(
+                    "Экраны или права доступа изменились. Повторите операцию.",
+                    "Displays or permissions changed. Try again.")
                 return
             }
             await perform(windows, desktops)
@@ -132,9 +138,11 @@ final class WindowRecall: ObservableObject {
 
     func save(_ name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (1...64).contains(name.count) else { message = "Введите название до 64 символов."; return }
+        guard (1...64).contains(name.count) else {
+            message = L10n.text("Введите название до 64 символов.", "Enter a name of up to 64 characters."); return
+        }
         guard !snapshots.contains(where: { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }) else {
-            message = "Выберите другое название для снимка."
+            message = L10n.text("Выберите другое название для снимка.", "Choose another name for this snapshot.")
             return
         }
         let salt = UUID()
@@ -142,17 +150,23 @@ final class WindowRecall: ObservableObject {
             guard let self else { return }
             guard let snapshot = WindowSnapshot(id: salt, name: name, desktops: desktops, windows: live.map(\.model))
             else {
-                self.message = "Не найдено доступных окон. Откройте обычное окно приложения."
+                self.message = L10n.text(
+                    "Не найдено доступных окон. Откройте обычное окно приложения.",
+                    "No windows found. Open a standard app window and try again.")
                 return
             }
-            self.message = "Сохранено окон — \(snapshot.count)."
+            self.message = L10n.text(
+                "Сохранено окон — \(snapshot.count).",
+                "Saved \(snapshot.count) \(snapshot.count == 1 ? "window" : "windows").")
             self.persist(self.snapshots + [snapshot])
         }
     }
 
     func restore(_ item: WindowSnapshot) {
         guard WindowDesktop.signature(Self.desktops()) == item.signature else {
-            message = "Подключите те же экраны, на которых сохранён снимок."
+            message = L10n.text(
+                "Подключите те же экраны, на которых сохранён снимок.",
+                "Reconnect the displays you used when you saved this snapshot.")
             return
         }
         collect(salt: item.id, apps: item.applications) { [weak self] live, desktops in
@@ -169,8 +183,14 @@ final class WindowRecall: ObservableObject {
                 self.canUndo = true
             }
             self.message =
-                "Восстановлено окон — \(result.matched) из \(item.count)."
-                + (result.matched == item.count ? "" : " Другие окна недоступны, не распознаны или ограничили размер.")
+                L10n.text(
+                    "Восстановлено окон — \(result.matched) из \(item.count).",
+                    "Restored \(result.matched) of \(item.count) \(item.count == 1 ? "window" : "windows").")
+                + (result.matched == item.count
+                    ? ""
+                    : L10n.text(
+                        " Другие окна недоступны, не распознаны или ограничили размер.",
+                        " Some windows were unavailable, couldn’t be matched, or had size limits."))
         }
     }
 
@@ -182,7 +202,10 @@ final class WindowRecall: ObservableObject {
         Task {
             defer { busy = false }
             let result = await apply(requests, desktops: desktops)
-            message = "Возвращено окон — \(result.matched) из \(requests.count). Окна, перемещённые вручную, пропущены."
+            message = L10n.text(
+                "Возвращено окон — \(result.matched) из \(requests.count). Окна, перемещённые вручную, пропущены.",
+                "Moved \(result.matched) of \(requests.count) \(requests.count == 1 ? "window" : "windows") back. Windows you moved manually were skipped."
+            )
         }
     }
 
@@ -299,7 +322,8 @@ private enum WindowAccess {
     static func apply(_ move: MovedWindow) -> (matched: Bool, undo: MovedWindow?) {
         var owner: pid_t = 0
         guard AXUIElementGetPid(move.handle, &owner) == .success, owner > 0, owner != getpid(),
-              editable(move.handle), let original = frame(move.handle), close(move.before, original) else {
+            editable(move.handle), let original = frame(move.handle), close(move.before, original)
+        else {
             return (false, nil)
         }
         if close(original, move.after) { return (true, nil) }
@@ -327,17 +351,24 @@ private struct WindowRecallPanel: View {
     var body: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 10) {
-                Label("Окна приложений", systemImage: "macwindow.on.rectangle").font(.headline)
+                Label(L10n.text("Окна приложений", "App Windows"), systemImage: "macwindow.on.rectangle").font(
+                    .headline)
                 Text(
-                    "Снимок сохраняет размеры и положение открытых окон для текущего набора экранов. Для возврата по подключению включите «Авто» у одного снимка."
+                    L10n.text(
+                        "Снимок сохраняет размеры и положение открытых окон для текущего набора экранов. Для возврата по подключению включите «Авто» у одного снимка.",
+                        "A snapshot saves window sizes and positions for the current displays. Turn on Auto for one snapshot to restore it when the displays reconnect."
+                    )
                 )
                 .font(.caption).foregroundStyle(.secondary)
                 if !trusted {
                     Text(
-                        "Для чтения и перемещения окон разрешите LumaDeck универсальный доступ. Заголовки окон сохраняются только в виде хешей."
+                        L10n.text(
+                            "Для чтения и перемещения окон разрешите LumaDeck универсальный доступ. Заголовки окон сохраняются только в виде хешей.",
+                            "Allow Accessibility access so LumaDeck can find and move windows. Only hashes of window titles are saved."
+                        )
                     )
                     .font(.caption).foregroundStyle(.secondary)
-                    Button("Открыть универсальный доступ…") {
+                    Button(L10n.text("Открыть универсальный доступ…", "Open Accessibility Settings…")) {
                         if let url = URL(
                             string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
                         {
@@ -346,8 +377,8 @@ private struct WindowRecallPanel: View {
                     }
                 }
                 HStack {
-                    TextField("Название снимка", text: $name).textFieldStyle(.roundedBorder)
-                    Button("Сохранить окна") { recall.save(name) }
+                    TextField(L10n.text("Название снимка", "Snapshot Name"), text: $name).textFieldStyle(.roundedBorder)
+                    Button(L10n.text("Сохранить окна", "Save Window Layout")) { recall.save(name) }
                         .disabled(!trusted || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 ForEach(recall.snapshots) { item in
@@ -355,29 +386,38 @@ private struct WindowRecallPanel: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(item.name).lineLimit(1).fontWeight(.medium)
                             Text(
-                                "Окон — \(item.count) · Экранов — \(item.signature.count)"
-                                    + (screens == item.signature ? "" : " · Другой набор")
+                                L10n.text(
+                                    "Окон — \(item.count) · Экранов — \(item.signature.count)",
+                                    "\(item.count) \(item.count == 1 ? "window" : "windows") · \(item.signature.count) \(item.signature.count == 1 ? "display" : "displays")"
+                                )
+                                    + (screens == item.signature
+                                        ? "" : L10n.text(" · Другой набор", " · Different Displays"))
                             )
                             .font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
                         Toggle(
-                            "Авто", isOn: Binding(get: { item.automatic }, set: { recall.automatic(item, enabled: $0) })
+                            L10n.text("Авто", "Auto"),
+                            isOn: Binding(get: { item.automatic }, set: { recall.automatic(item, enabled: $0) })
                         )
                         .toggleStyle(.checkbox).disabled(!trusted && !item.automatic)
-                        Button("Вернуть") { recall.restore(item) }.disabled(!trusted || item.signature != screens)
+                        Button(L10n.text("Вернуть", "Restore")) { recall.restore(item) }.disabled(
+                            !trusted || item.signature != screens)
                         Button {
                             deleting = item
                         } label: {
                             Image(systemName: "trash")
-                        }.help("Удалить снимок")
+                        }.help(L10n.text("Удалить снимок", "Delete Snapshot"))
                     }
                 }
                 if let message = recall.message {
                     HStack {
                         if recall.busy { ProgressView().controlSize(.small) }
                         Text(message).font(.caption)
-                        if recall.canUndo { Button("Отменить перенос") { recall.undo() }.disabled(!trusted) }
+                        if recall.canUndo {
+                            Button(L10n.text("Отменить перенос", "Undo Window Moves")) { recall.undo() }.disabled(
+                                !trusted)
+                        }
                     }
                 }
             }.padding(9).frame(maxWidth: .infinity, alignment: .leading).disabled(recall.busy)
@@ -387,13 +427,13 @@ private struct WindowRecallPanel: View {
             trusted = AXIsProcessTrusted()
         }
         .alert(
-            "Удалить снимок окон?",
+            L10n.text("Удалить снимок окон?", "Delete this window snapshot?"),
             isPresented: Binding(
                 get: { deleting != nil },
                 set: { if !$0 { deleting = nil } }), presenting: deleting
         ) { item in
-            Button("Удалить", role: .destructive) { recall.remove(item) }
-            Button("Отмена", role: .cancel) {}
+            Button(L10n.text("Удалить", "Delete"), role: .destructive) { recall.remove(item) }
+            Button(L10n.text("Отмена", "Cancel"), role: .cancel) {}
         } message: { item in
             Text(item.name)
         }

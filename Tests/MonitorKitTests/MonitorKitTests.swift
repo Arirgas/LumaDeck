@@ -1,3 +1,4 @@
+import LumaLanguage
 import XCTest
 @testable import MonitorKit
 
@@ -89,12 +90,12 @@ final class MonitorKitTests: XCTestCase {
         XCTAssertEqual(info.manufacturer, "DEL")
         XCTAssertEqual(info.name, "P2719")
         XCTAssertEqual(info.id, MonitorID(vendor: 0x10ac, model: 0x4523, serial: 0x04030201))
-        XCTAssertEqual(info.dimensions, "61 × 34 см")
+        XCTAssertEqual(info.dimensions, L10n.text("61 × 34 см", "61 × 34 cm"))
         XCTAssertEqual(info.version, "1.4")
         XCTAssertEqual(info.firstTiming, "2560 × 1440")
         XCTAssertTrue(info.validBase)
         XCTAssertTrue(info.validExtensions)
-        XCTAssertEqual(Set(info.features), ["HDR (PQ)", "HLG", "Аудио"])
+        XCTAssertEqual(Set(info.features), ["HDR (PQ)", "HLG", L10n.text("Аудио", "Audio")])
     }
 
     func testShortAndDamagedEDID() throws {

@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import LumaLanguage
 
 public struct VirtualConfiguration: Identifiable, Codable, Equatable, Sendable {
     public let id: UUID
@@ -41,13 +42,16 @@ public struct VirtualConfiguration: Identifiable, Codable, Equatable, Sendable {
 
     func validatedMode() throws -> VirtualMode {
         guard name.count <= 60, name.rangeOfCharacter(from: .controlCharacters) == nil else {
-            throw StudioError("Укажите название экрана длиной до 60 символов без переноса строк.")
+            throw StudioError(
+                L10n.text(
+                    "Укажите название экрана длиной до 60 символов без переноса строк.",
+                    "Enter a display name of up to 60 characters without line breaks."))
         }
         return try VirtualMode(width: String(width), height: String(height), refresh: String(refresh), retina: retina)
     }
 
     var description: String {
-        guard let mode = try? validatedMode() else { return "Режим недоступен" }
+        guard let mode = try? validatedMode() else { return L10n.text("Режим недоступен", "Mode unavailable") }
         let n = (try? modes().count) ?? 1
         return mode.description + (hdr ? " · HDR" : "") + (n > 1 ? " · +\(n - 1)" : "")
     }
@@ -72,14 +76,22 @@ enum VirtualCatalog {
     {
         _ = try entry.validatedMode()
         _ = try entry.modes()
-        guard !entry.name.isEmpty else { throw StudioError("Для сохранения укажите название экрана.") }
+        guard !entry.name.isEmpty else {
+            throw StudioError(
+                L10n.text("Для сохранения укажите название экрана.", "Enter a display name before saving."))
+        }
         guard
             !catalog.contains(where: {
                 $0.id != entry.id
                     && ($0.serial == entry.serial
                         || $0.name.localizedCaseInsensitiveCompare(entry.name) == .orderedSame)
             })
-        else { throw StudioError("Уже есть экран с таким названием. Задайте другое имя.") }
+        else {
+            throw StudioError(
+                L10n.text(
+                    "Уже есть экран с таким названием. Задайте другое имя.",
+                    "A display with this name already exists. Choose another name."))
+        }
         var updated = catalog
         if let index = updated.firstIndex(where: { $0.id == entry.id }) {
             updated[index] = entry

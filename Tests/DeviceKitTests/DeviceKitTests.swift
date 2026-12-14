@@ -1,6 +1,16 @@
+import LumaLanguage
 import XCTest
 @testable import DeviceKit
 final class DeviceKitTests: XCTestCase {
+    func testControlTitlesAndUnitsKeepProtocolIdentifiersStable() throws {
+        XCTAssertEqual(RemoteButton.louder.title, L10n.text("Громче", "Volume Up"))
+        XCTAssertEqual(YamahaID.main.title, L10n.text("Основная", "Main"))
+        XCTAssertEqual(RemoteButton.louder.rawValue, "louder")
+        XCTAssertEqual(try JSONEncoder().encode(RemoteButton.louder), Data(#""louder""#.utf8))
+        XCTAssertEqual(StudioSound.centers.first, L10n.text("31 Гц", "31 Hz"))
+        XCTAssertEqual(StudioSound.centers.last, L10n.text("16 кГц", "16 kHz"))
+    }
+
     func testCECFrames() {
         XCTAssertEqual(RemoteButton.check.frames(receiver: false), [[0]])
         XCTAssertEqual(RemoteButton.louder.frames(receiver: false), [[0, 0x44, 0x41], [0, 0x45]])

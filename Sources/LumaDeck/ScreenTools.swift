@@ -1,3 +1,4 @@
+import LumaLanguage
 import AppKit
 import QuartzCore
 import SwiftUI
@@ -170,29 +171,44 @@ struct PlaybackView: View {
     var body: some View {
         Surface {
             HStack {
-                Label("Сон дисплеев", systemImage: "moon.zzz").font(.headline)
+                Label(L10n.text("Сон дисплеев", "Display Sleep"), systemImage: "moon.zzz").font(.headline)
                 Spacer()
-                Text(deck.tools.idle.held ? "Автосон приостановлен" : "По настройкам Mac").foregroundStyle(.secondary)
+                Text(
+                    deck.tools.idle.held
+                        ? L10n.text("Автосон приостановлен", "Display sleep paused")
+                        : L10n.text("По настройкам Mac", "Using Mac settings")
+                ).foregroundStyle(.secondary)
             }
-            Toggle("Не давать дисплеям засыпать, пока запущен LumaDeck", isOn: deck.flag(\.keepAwake))
-                .onChange(of: deck.preferences.keepAwake) { _, _ in deck.syncTools() }
-            ForEach(deck.available) { s in Toggle("При подключении · " + s.name, isOn: deck.option(s, \.awake)) }
+            Toggle(
+                L10n.text(
+                    "Не давать дисплеям засыпать, пока запущен LumaDeck",
+                    "Keep displays awake while LumaDeck is running"), isOn: deck.flag(\.keepAwake)
+            )
+            .onChange(of: deck.preferences.keepAwake) { _, _ in deck.syncTools() }
+            ForEach(deck.available) { s in
+                Toggle(
+                    L10n.text("При подключении · ", "Keep awake when connected · ") + s.name,
+                    isOn: deck.option(s, \.awake))
+            }
             HStack {
                 if let until = deck.tools.until {
-                    Text("Таймер до " + until.formatted(date: .omitted, time: .shortened))
-                    Button("Снять таймер") { deck.tools.prevent(for: 0, deck: deck) }
+                    Text(L10n.text("Таймер до ", "Awake until ") + until.formatted(date: .omitted, time: .shortened))
+                    Button(L10n.text("Снять таймер", "Cancel Timer")) { deck.tools.prevent(for: 0, deck: deck) }
                 } else {
-                    Text("Временно отключить автосон")
+                    Text(L10n.text("Временно отключить автосон", "Temporarily Prevent Display Sleep"))
                 }
                 Spacer()
-                Menu("На время…") {
+                Menu(L10n.text("На время…", "Keep Awake For…")) {
                     ForEach([15, 30, 60, 120, 240], id: \.self) { m in
-                        Button("\(m) мин") { deck.tools.prevent(for: m, deck: deck) }
+                        Button(L10n.text("\(m) мин", "\(m) min")) { deck.tools.prevent(for: m, deck: deck) }
                     }
                 }.fixedSize()
             }
             Text(
-                "При бездействии экраны остаются включёнными. Закрытие крышки и команда сна в меню Apple продолжают работать."
+                L10n.text(
+                    "При бездействии экраны остаются включёнными. Закрытие крышки и команда сна в меню Apple продолжают работать.",
+                    "Displays stay on when your Mac is idle. You can still close the lid or choose Sleep from the Apple menu."
+                )
             ).font(.callout).foregroundStyle(.secondary)
         }
     }
@@ -206,27 +222,41 @@ struct ScreenExtras: View {
             $0.deviceDescription[.init("NSScreenNumber")] as? UInt32 == screen.id
         }) {
             Surface {
-                Label("Параметры дисплея", systemImage: "display").font(.headline)
+                Label(L10n.text("Параметры дисплея", "Display Options"), systemImage: "display").font(.headline)
                 if native.maximumRefreshInterval > native.minimumRefreshInterval + 0.001 {
-                    Toggle("Запрашивать максимум переменной частоты", isOn: deck.option(screen, \.pinRefresh))
-                        .toggleStyle(.switch)
+                    Toggle(
+                        L10n.text(
+                            "Запрашивать максимум переменной частоты", "Request the maximum variable refresh rate"),
+                        isOn: deck.option(screen, \.pinRefresh)
+                    )
+                    .toggleStyle(.switch)
                     Text(
-                        "На этом дисплее до \(native.maximumFramesPerSecond) Гц. LumaDeck поддерживает анимацию в одной точке экрана. Частоту выбирает macOS, расход энергии может возрасти."
+                        L10n.text(
+                            "На этом дисплее до \(native.maximumFramesPerSecond) Гц. LumaDeck поддерживает анимацию в одной точке экрана. Частоту выбирает macOS, расход энергии может возрасти.",
+                            "This display supports up to \(native.maximumFramesPerSecond) Hz. LumaDeck animates one point on the screen. macOS sets the actual rate. Power use may increase."
+                        )
                     ).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 HStack {
-                    Text("Скругление углов")
+                    Text(L10n.text("Скругление углов", "Rounded Corners"))
                     let v = deck.option(screen, \.roundness)
                     Slider(
                         value: .init(get: { Double(v.wrappedValue) }, set: { v.wrappedValue = Int($0) }), in: 0...64,
                         step: 1
-                    ).accessibilityLabel("Радиус")
-                    Text("\(v.wrappedValue) пт").monospacedDigit().frame(width: 55)
-                    Button("Сбросить") { v.wrappedValue = 0 }.buttonStyle(.link)
+                    ).accessibilityLabel(L10n.text("Радиус", "Radius"))
+                    Text(L10n.text("\(v.wrappedValue) пт", "\(v.wrappedValue) pt")).monospacedDigit().frame(width: 55)
+                    Button(L10n.text("Сбросить", "Reset")) { v.wrappedValue = 0 }.buttonStyle(.link)
                 }
                 if native.safeAreaInsets.top > 0 {
-                    Toggle("Скрывать вырез чёрной полосой", isOn: deck.option(screen, \.hideNotch))
-                    Text("Чёрный фон размещается под строкой меню. Вид зависит от оформления macOS.").font(.caption)
+                    Toggle(
+                        L10n.text("Скрывать вырез чёрной полосой", "Hide the notch with a black menu bar"),
+                        isOn: deck.option(screen, \.hideNotch))
+                    Text(
+                        L10n.text(
+                            "Чёрный фон размещается под строкой меню. Вид зависит от оформления macOS.",
+                            "Adds a black background behind the menu bar. The result depends on your macOS appearance settings."
+                        )
+                    ).font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 DisplayGuards(screen: screen)
@@ -238,14 +268,17 @@ struct ScreenExtras: View {
 struct MatchNow: View {
     @EnvironmentObject var deck: Deck
     var body: some View {
-        Menu("Сопоставить дисплеи по образцу…") {
+        Menu(L10n.text("Сопоставить дисплеи по образцу…", "Match a Reference Display…")) {
             ForEach(deck.available) { s in
                 Button(s.name) { if let mode = s.current { deck.useMode(mode, screen: s, forceScale: true) } }.disabled(
                     deck.targets(s, reportConflict: false).count < 2)
             }
         }.fixedSize()
         Text(
-            "Выберите образец из активной группы. Приоритет у разрешения, затем у физического масштаба. При синхронизации частот дисплеи без точного совпадения сохранят свой режим."
+            L10n.text(
+                "Выберите образец из активной группы. Приоритет у разрешения, затем у физического масштаба. При синхронизации частот дисплеи без точного совпадения сохранят свой режим.",
+                "Choose a reference display from the active group. Resolution takes priority over physical scale. Displays without an exact refresh rate match keep their current mode."
+            )
         ).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -263,18 +296,18 @@ struct FavoriteProfiles: View {
                         if let file = deck.profiles.first(where: { $0.id == path }) {
                             Button(file.title) { deck.changeICC(screen, url: file.url) }
                         } else {
-                            Button("Файл недоступен") {}.disabled(true)
+                            Button(L10n.text("Файл недоступен", "File unavailable")) {}.disabled(true)
                         }
                     }
                     if !compact {
                         Divider()
-                        Menu("Добавить в избранное") {
+                        Menu(L10n.text("Добавить в избранное", "Add to Favorites")) {
                             ForEach(deck.profiles.filter { !stars.contains($0.id) }) { file in
                                 Button(file.title) { binding.wrappedValue = stars + [file.id] }
                             }
                         }.disabled(stars.count >= 5)
                         if !stars.isEmpty {
-                            Menu("Убрать из избранного") {
+                            Menu(L10n.text("Убрать из избранного", "Remove from Favorites")) {
                                 ForEach(stars, id: \.self) { path in
                                     Button(URL(fileURLWithPath: path).lastPathComponent) {
                                         binding.wrappedValue = stars.filter { $0 != path }
@@ -284,12 +317,16 @@ struct FavoriteProfiles: View {
                         }
                     }
                 } label: {
-                    Label("Избранные ICC · \(stars.count)/5", systemImage: "star")
+                    Label(
+                        L10n.text("Избранные ICC · \(stars.count)/5", "Favorite ICC Profiles · \(stars.count)/5"),
+                        systemImage: "star")
                 }.fixedSize()
                 if !compact, let file = screen.customICC, !stars.contains(file), stars.count < 5,
                     deck.profiles.contains(where: { $0.id == file })
                 {
-                    Button("Добавить текущий") { binding.wrappedValue = stars + [file] }.buttonStyle(.link)
+                    Button(L10n.text("Добавить текущий", "Add Current Profile")) {
+                        binding.wrappedValue = stars + [file]
+                    }.buttonStyle(.link)
                 }
             }
         }
@@ -306,46 +343,68 @@ struct DisplayGuards: View {
     var body: some View {
         let policy = deck.preferences.displayOptions?[screen.key] ?? ScreenPolicy()
         let fixed = deck.preferences.protection != nil
-        DisclosureGroup("Защита параметров" + (policy.protected ? " · включена" : "")) {
+        DisclosureGroup(
+            L10n.text("Защита параметров", "Protect Display Settings")
+                + (policy.protected ? L10n.text(" · включена", " · On") : "")
+        ) {
             VStack(alignment: .leading, spacing: 9) {
                 Text(
-                    "При внешнем изменении LumaDeck предложит вернуть запомненное значение. При отмене защита параметра снимется."
+                    L10n.text(
+                        "При внешнем изменении LumaDeck предложит вернуть запомненное значение. При отмене защита параметра снимется.",
+                        "If another app changes a protected setting, LumaDeck offers to restore it. Reverting the change turns off protection for that setting."
+                    )
                 ).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if let current = screen.current {
-                    Toggle("Размер · " + (policy.size ?? current.size).detail, isOn: setting(\.size, current.size))
-                        .disabled(fixed)
                     Toggle(
-                        "Частота · "
-                            + (policy.rate.map { (Double($0) / 100).formatted() + " Гц" } ?? current.frequency),
+                        L10n.text("Размер · ", "Resolution · ") + (policy.size ?? current.size).detail,
+                        isOn: setting(\.size, current.size)
+                    )
+                    .disabled(fixed)
+                    Toggle(
+                        L10n.text("Частота · ", "Refresh Rate · ")
+                            + (policy.rate.map { (Double($0) / 100).formatted() + L10n.text(" Гц", " Hz") }
+                                ?? current.frequency),
                         isOn: setting(\.rate, current.hundredths)
                     ).disabled(fixed)
                 }
                 if screen.canRotate {
                     Toggle(
-                        "Поворот · \(policy.protectRotation ?? screen.rotation)°",
+                        L10n.text(
+                            "Поворот · \(policy.protectRotation ?? screen.rotation)°",
+                            "Rotation · \(policy.protectRotation ?? screen.rotation)°"),
                         isOn: setting(\.protectRotation, screen.rotation))
                 }
                 if screen.hdr >= 0 {
                     Toggle(
-                        (policy.hdr ?? screen.hdr) == 1 ? "HDR включён" : "HDR выключен",
+                        (policy.hdr ?? screen.hdr) == 1
+                            ? L10n.text("HDR включён", "HDR On") : L10n.text("HDR выключен", "HDR Off"),
                         isOn: setting(\.hdr, screen.hdr))
                 }
                 if let name = screen.activePreset {
-                    Toggle("Пресет · " + (policy.preset ?? name), isOn: setting(\.preset, name))
+                    Toggle(L10n.text("Пресет · ", "Preset · ") + (policy.preset ?? name), isOn: setting(\.preset, name))
                 }
                 if deck.preferences.profilePair?[screen.key]?.enabled != true {
                     let path = policy.profile ?? screen.customICC ?? ""
                     Toggle(
-                        "ICC · " + (path.isEmpty ? "Заводской" : URL(fileURLWithPath: path).lastPathComponent),
+                        "ICC · "
+                            + (path.isEmpty
+                                ? L10n.text("Заводской", "Factory Default")
+                                : URL(fileURLWithPath: path).lastPathComponent),
                         isOn: setting(\.profile, screen.customICC ?? ""))
                 }
                 if fixed {
-                    Text("Закреплённый профиль управляет размером, частотой и видеоповтором.").font(.caption)
+                    Text(
+                        L10n.text(
+                            "Закреплённый профиль управляет размером, частотой и видеоповтором.",
+                            "A pinned profile controls resolution, refresh rate, and mirroring.")
+                    ).font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 if policy.protected {
-                    Button("Снять защиту этого экрана") { deck.preferences.displayOptions?[screen.key]?.clearGuards() }
-                        .buttonStyle(.link)
+                    Button(L10n.text("Снять защиту этого экрана", "Remove Protection for This Display")) {
+                        deck.preferences.displayOptions?[screen.key]?.clearGuards()
+                    }
+                    .buttonStyle(.link)
                 }
             }.padding(.top, 8)
         }

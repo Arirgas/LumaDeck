@@ -1,3 +1,4 @@
+import LumaLanguage
 import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
@@ -11,7 +12,11 @@ struct LivePreset: Codable {
     var image: LiveImage
     enum Failure: LocalizedError {
         case invalid
-        var errorDescription: String? { "Нужен корректный пресет фильтров LumaDeck в JSON до 8 МБ." }
+        var errorDescription: String? {
+            L10n.text(
+                "Нужен корректный пресет фильтров LumaDeck в JSON до 8 МБ.",
+                "Choose a valid LumaDeck filter preset in JSON format, up to 8 MB.")
+        }
     }
 
     init(_ value: LiveImage) {
@@ -72,10 +77,13 @@ struct LivePresetControls: View {
 
     var body: some View {
         HStack {
-            Button("Открыть пресет…") { choose(save: false) }
+            Button(L10n.text("Открыть пресет…", "Open Preset…")) { choose(save: false) }
                 .disabled(desktop.members[id] != nil || desktop.preparing)
-                .help("Перед загрузкой остановите сеанс, чтобы сначала проверить настройки.")
-            Button("Сохранить пресет…") { choose(save: true) }
+                .help(
+                    L10n.text(
+                        "Перед загрузкой остановите сеанс, чтобы сначала проверить настройки.",
+                        "Stop the current session before loading a preset so you can review its settings first."))
+            Button(L10n.text("Сохранить пресет…", "Save Preset…")) { choose(save: true) }
             if work != nil { ProgressView().controlSize(.small) }
         }
         .disabled(work != nil)

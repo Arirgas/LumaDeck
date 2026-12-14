@@ -1,3 +1,4 @@
+import LumaLanguage
 import CoreImage
 import XCTest
 @testable import LightKit
@@ -19,6 +20,18 @@ final class LiveImageTests: XCTestCase {
             image, toBitmap: &rgba, rowBytes: row, bounds: extent, format: .RGBA8, colorSpace: LiveImage.sRGB)
         return rgba
     }
+    func testStyleTitlesPreserveExistingPresetValues() throws {
+        let saved = Data(#""Рельеф""#.utf8)
+        let style = try JSONDecoder().decode(LiveStyle.self, from: saved)
+        XCTAssertEqual(style, .relief)
+        XCTAssertEqual(style.title, L10n.text("Рельеф", "Emboss"))
+        XCTAssertEqual(try JSONEncoder().encode(style), saved)
+        XCTAssertEqual(Set(LiveStyle.allCases.map(\.title)).count, LiveStyle.allCases.count)
+        for value in LiveStyle.allCases {
+            XCTAssertEqual(value.title == value.rawValue, !L10n.isEnglish)
+        }
+    }
+
     func testStyleLibraryProducesOpaqueBoundedFrames() {
         for style in LiveStyle.allCases {
             var image = LiveImage()

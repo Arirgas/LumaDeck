@@ -1,3 +1,4 @@
+import LumaLanguage
 import Foundation
 
 /// A dry run uses only two user-supplied byte strings. It has no hardware,
@@ -18,7 +19,9 @@ struct EDIDTrial: Codable, Equatable {
         // Recreate the candidate and the backup using independent encodings.
         let backup = original.base64EncodedString()
         var copy = try EDIDEditor.parse(EDIDEditor.hex(candidate))
-        guard copy == candidate else { throw OverrideError("Копия EDID не прошла сверку.") }
+        guard copy == candidate else {
+            throw OverrideError(L10n.text("Копия EDID не прошла сверку.", "The EDID copy failed verification."))
+        }
         let oldModes = try EDIDEditor.vics(in: original)
         let newModes = try EDIDEditor.vics(in: copy)
         removedVIC = Array(oldModes.subtracting(newModes)).sorted()
@@ -35,25 +38,42 @@ struct EDIDTrial: Codable, Equatable {
         guard let decoded = Data(base64Encoded: backup) else { throw DDCError.invalidEDID }
         copy = decoded
         try EDIDEditor.validate(copy)
-        guard copy == original else { throw OverrideError("Исходная копия EDID не восстановлена.") }
+        guard copy == original else {
+            throw OverrideError(
+                L10n.text("Исходная копия EDID не восстановлена.", "Couldn’t restore the original EDID copy."))
+        }
         restoredCopy = true
     }
 
     var summary: String {
         let changes = changedBlocks.map(String.init).joined(separator: ", ")
         var lines = [
-            "Изменено байт — \(changedBytes). Блоки — \(changes.isEmpty ? "нет" : changes).",
-            "Размер — \(sourceLength) → \(candidateLength) байт.",
+            L10n.text(
+                "Изменено байт — \(changedBytes). Блоки — \(changes.isEmpty ? "нет" : changes).",
+                "Bytes changed · \(changedBytes). Blocks changed · \(changes.isEmpty ? "none" : changes)."),
+            L10n.text(
+                "Размер — \(sourceLength) → \(candidateLength) байт.",
+                "Size · \(sourceLength) → \(candidateLength) bytes."),
         ]
-        if preferredTimingChanged { lines.append("Изменено первое описание развёртки.") }
+        if preferredTimingChanged {
+            lines.append(
+                L10n.text("Изменено первое описание развёртки.", "The first detailed timing descriptor changed."))
+        }
         if !removedVIC.isEmpty {
-            lines.append("Убраны режимы CTA — " + removedVIC.map(String.init).joined(separator: ", "))
+            lines.append(
+                L10n.text("Убраны режимы CTA — ", "CTA modes removed · ")
+                    + removedVIC.map(String.init).joined(separator: ", "))
         }
         if !addedVIC.isEmpty {
-            lines.append("Добавлены режимы CTA — " + addedVIC.map(String.init).joined(separator: ", "))
+            lines.append(
+                L10n.text("Добавлены режимы CTA — ", "CTA modes added · ")
+                    + addedVIC.map(String.init).joined(separator: ", "))
         }
         lines.append(
-            "Исходная копия восстановлена побайтно в памяти. Совместимость с физическим экраном не проверялась.")
+            L10n.text(
+                "Исходная копия восстановлена побайтно в памяти. Совместимость с физическим экраном не проверялась.",
+                "The original data was restored byte for byte in memory. Compatibility with the physical display hasn’t been tested."
+            ))
         return lines.joined(separator: "\n")
     }
 }

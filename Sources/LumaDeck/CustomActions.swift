@@ -1,3 +1,4 @@
+import LumaLanguage
 import AppKit
 import SwiftUI
 import DeckCore
@@ -44,7 +45,10 @@ struct CustomAction: Codable, Identifiable {
     var selection = ""
     var fixed: Mode?
     var label: String {
-        verb.rawValue + (verb.step ? " · \(number)" + ([Verb.cooler, .warmer].contains(verb) ? " К" : " %") : "")
+        verb.title
+            + (verb.step
+                ? " · \(number)"
+                    + ([Verb.cooler, .warmer].contains(verb) ? L10n.text(" К", " K") : L10n.text(" %", "%")) : "")
     }
 }
 @MainActor final class ActionContext {
@@ -101,7 +105,7 @@ extension Deck {
     func performShortcut(_ action: CustomAction) {
         guard !locked, NSApp.modalWindow == nil else { return }
         let type = action.verb
-        func absent() { hud("exclamationmark.triangle", "Действие недоступно", nil) }
+        func absent() { hud("exclamationmark.triangle", L10n.text("Действие недоступно", "Action unavailable"), nil) }
         if type.stream {
             if !studio.streamAction(String(describing: type)) { absent() }
             return
@@ -113,7 +117,9 @@ extension Deck {
             else { absent(); return }
             preferences.extraGroups?[index].enabled.toggle()
             if let group = preferences.extraGroups?[index] {
-                hud("rectangle.3.group", group.name + (group.enabled ? " · вкл." : " · выкл."), nil)
+                hud(
+                    "rectangle.3.group",
+                    group.name + (group.enabled ? L10n.text(" · вкл.", " · On") : L10n.text(" · выкл.", " · Off")), nil)
             }
             return
         case .virtual:
@@ -124,7 +130,10 @@ extension Deck {
         case .identify: curtains.identify(available); return
         case .tone:
             if let value = light.trueTone(), light.setTrueTone(!value) {
-                hud("sun.max", value ? "True Tone выкл." : "True Tone вкл.", nil)
+                hud(
+                    "sun.max",
+                    value ? L10n.text("True Tone выкл.", "True Tone Off") : L10n.text("True Tone вкл.", "True Tone On"),
+                    nil)
             } else {
                 absent()
             }
@@ -137,7 +146,9 @@ extension Deck {
                 mixer.volume += type == .louder ? step : -step
             }
             let value = mixer.isMuted ? 0 : mixer.volume
-            hud("speaker.wave.2", "Громкость \(Int((100*value).rounded())) %", value)
+            hud(
+                "speaker.wave.2",
+                L10n.text("Громкость \(Int((100*value).rounded())) %", "Volume \(Int((100*value).rounded()))%"), value)
             return
         default: break
         }
@@ -153,7 +164,12 @@ extension Deck {
             let bounds = limits(path, s)
             let v = min(bounds.upperBound, max(bounds.lowerBound, light.settings(s.id)[keyPath: path] + delta))
             adjust(v, path, s)
-            let title = path == \.temperature ? "\(Int(v)) К" : "\(linkName(path)) · \(Int((v*100).rounded())) %"
+            let title =
+                path == \.temperature
+                ? L10n.text("\(Int(v)) К", "\(Int(v)) K")
+                : L10n.text(
+                    "\(linkName(path)) · \(Int((v*100).rounded())) %",
+                    "\(localizedControl(linkName(path))) · \(Int((v*100).rounded()))%")
             hud(
                 "slider.horizontal.3", title,
                 (v - bounds.lowerBound) / max(0.001, bounds.upperBound - bounds.lowerBound))
@@ -175,7 +191,11 @@ extension Deck {
                 actions.paused[s.key] = light.settings(s.id); var neutral = LightSettings(); neutral.brightness = level;
                 light.apply(neutral, for: s.id)
             }
-            hud("sun.haze", actions.paused[s.key] == nil ? "Коррекция включена" : "Коррекция на паузе", nil)
+            hud(
+                "sun.haze",
+                actions.paused[s.key] == nil
+                    ? L10n.text("Коррекция включена", "Color adjustments on")
+                    : L10n.text("Коррекция на паузе", "Color adjustments paused"), nil)
         case .ambient:
             guard let old = light.autoBrightness(s.id), light.setAutoBrightness(!old, for: s.id) else {
                 absent(); return
@@ -216,15 +236,18 @@ extension Deck {
                 absent(); return
             }
             let alert = NSAlert()
-            alert.messageText = "\(type.rawValue) · \(s.name) · \(raw)"
-            alert.informativeText = "Изображение может пропасть. Для возврата может потребоваться физический пульт."
-            alert.addButton(withTitle: "Отменить"); alert.addButton(withTitle: "Отправить")
+            alert.messageText = "\(type.title) · \(s.name) · \(raw)"
+            alert.informativeText = L10n.text(
+                "Изображение может пропасть. Для возврата может потребоваться физический пульт.",
+                "The screen may go blank. You may need the physical remote to get the picture back.")
+            alert.addButton(withTitle: L10n.text("Отменить", "Cancel"));
+            alert.addButton(withTitle: L10n.text("Отправить", "Send"))
             NSApp.activate(ignoringOtherApps: true)
             guard alert.runModal() == .alertSecondButtonReturn, s.isCurrent, !locked else { return }
             Task {
                 do {
                     _ = try await MonitorControl.setVCP(type == .input ? "input" : "power", value: raw, for: s.id);
-                    hud("display", "Команда отправлена", nil)
+                    hud("display", L10n.text("Команда отправлена", "Command sent"), nil)
                 } catch { message = error.localizedDescription }
             }
         default: break
@@ -235,24 +258,24 @@ struct CustomActionEditor: View {
     @EnvironmentObject var deck: Deck
     @State private var draft = CustomAction()
     var body: some View {
-        DisclosureGroup("Пользовательские действия") {
+        DisclosureGroup(L10n.text("Пользовательские действия", "Custom Actions")) {
             VStack(alignment: .leading, spacing: 12) {
                 ForEach(deck.preferences.actions ?? []) { item in
                     HStack {
                         Text(item.label)
                         Spacer()
-                        Button("Изменить") { draft = item }
+                        Button(L10n.text("Изменить", "Edit")) { draft = item }
                         Button {
                             deck.preferences.actions?.removeAll { $0.id == item.id };
                             deck.preferences.keyBindings?[item.id.uuidString] = nil; deck.registerKeys();
                             if draft.id == item.id { draft = CustomAction() }
                         } label: {
                             Image(systemName: "trash")
-                        }.help("Убрать действие")
+                        }.help(L10n.text("Убрать действие", "Remove Action"))
                     }
                 }
                 Picker(
-                    "Действие",
+                    L10n.text("Действие", "Action"),
                     selection: Binding(
                         get: { draft.verb },
                         set: { v in
@@ -260,20 +283,20 @@ struct CustomActionEditor: View {
                             draft.number = [.warmer, .cooler].contains(v) ? 250 : v == .input ? 17 : 1
                         })
                 ) {
-                    ForEach(CustomAction.Verb.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    ForEach(CustomAction.Verb.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 if draft.verb.needsDisplay {
-                    Picker("Экран", selection: $draft.target) {
-                        Text("Под указателем").tag("pointer")
-                        Text("Выбранный").tag("selected")
-                        Text("Главный").tag("main")
-                        Text("Встроенный").tag("built")
+                    Picker(L10n.text("Экран", "Display"), selection: $draft.target) {
+                        Text(L10n.text("Под указателем", "Under Pointer")).tag("pointer")
+                        Text(L10n.text("Выбранный", "Selected Display")).tag("selected")
+                        Text(L10n.text("Главный", "Main Display")).tag("main")
+                        Text(L10n.text("Встроенный", "Built-in Display")).tag("built")
                         ForEach(deck.screens) { s in Text(s.name + " · \(s.id)").tag(s.key) }
                     }
                 }
                 details
                 HStack {
-                    Button("Сохранить действие") {
+                    Button(L10n.text("Сохранить действие", "Save Action")) {
                         var list = deck.preferences.actions ?? []
                         if let index = list.firstIndex(where: { $0.id == draft.id }) {
                             list[index] = draft
@@ -284,10 +307,13 @@ struct CustomActionEditor: View {
                         draft = CustomAction()
                         deck.registerKeys()
                     }.disabled(!valid).glassAction(prominent: true)
-                    Button("Отменить") { draft = CustomAction() }.glassAction()
+                    Button(L10n.text("Отменить", "Cancel")) { draft = CustomAction() }.glassAction()
                 }
                 Text(
-                    "После сохранения назначьте сочетание в списке ниже. Смена разрешения, подключение и команды питания требуют подтверждения."
+                    L10n.text(
+                        "После сохранения назначьте сочетание в списке ниже. Смена разрешения, подключение и команды питания требуют подтверждения.",
+                        "Save the action, then assign a shortcut below. Resolution, connection, and power changes require confirmation."
+                    )
                 ).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }.padding(.top, 10)
         }
@@ -304,10 +330,12 @@ struct CustomActionEditor: View {
         if draft.verb.step {
             let k = [CustomAction.Verb.warmer, .cooler].contains(draft.verb)
             Stepper(
-                "Шаг · \(draft.number)" + (k ? " К" : " %"), value: $draft.number, in: k ? 25...1500 : 1...25,
+                L10n.text("Шаг · \(draft.number)", "Step · \(draft.number)")
+                    + (k ? L10n.text(" К", " K") : L10n.text(" %", "%")), value: $draft.number,
+                in: k ? 25...1500 : 1...25,
                 step: k ? 25 : 1)
         } else if draft.verb == .mode {
-            Menu(draft.fixed.map { $0.size.detail + " · " + $0.frequency } ?? "Режим…") {
+            Menu(draft.fixed.map { $0.size.detail + " · " + $0.frequency } ?? L10n.text("Режим…", "Display Mode…")) {
                 ForEach(deck.available) { s in
                     Menu(s.name) {
                         ForEach(s.sizes, id: \.self) { size in
@@ -323,23 +351,80 @@ struct CustomActionEditor: View {
                 }
             }
         } else if draft.verb == .group {
-            Picker("Группа", selection: $draft.selection) {
-                Text("Выберите группу").tag("");
+            Picker(L10n.text("Группа", "Group"), selection: $draft.selection) {
+                Text(L10n.text("Выберите группу", "Select a Group")).tag("");
                 ForEach(deck.preferences.extraGroups ?? []) { g in Text(g.name).tag(g.id.uuidString) }
             }
         } else if draft.verb == .virtual {
-            Picker("Шаблон", selection: $draft.selection) {
-                Text("Выберите экран").tag("");
+            Picker(L10n.text("Шаблон", "Preset"), selection: $draft.selection) {
+                Text(L10n.text("Выберите шаблон", "Select a Preset")).tag("");
                 ForEach(deck.studio.savedDisplays) { s in Text(s.name).tag(s.id.uuidString) }
             }
         } else if draft.verb == .icc {
-            Stepper("Место в избранном · \(draft.number)", value: $draft.number, in: 1...5)
+            Stepper(
+                L10n.text("Место в избранном · \(draft.number)", "Favorite Slot · \(draft.number)"),
+                value: $draft.number, in: 1...5)
         } else if draft.verb == .input {
-            TextField("Номер входа VCP 0x60", value: $draft.number, format: .number)
+            TextField(L10n.text("Номер входа VCP 0x60", "Input Code (VCP 0x60)"), value: $draft.number, format: .number)
         } else if draft.verb == .power {
-            Picker("Питание", selection: $draft.number) {
-                Text("Вкл.").tag(1); Text("Ожидание").tag(2); Text("Сон").tag(3); Text("Выкл.").tag(4)
+            Picker(L10n.text("Питание", "Power"), selection: $draft.number) {
+                Text(L10n.text("Вкл.", "On")).tag(1); Text(L10n.text("Ожидание", "Standby")).tag(2);
+                Text(L10n.text("Сон", "Sleep")).tag(3); Text(L10n.text("Выкл.", "Off")).tag(4)
             }
+        }
+    }
+}
+
+extension CustomAction.Verb {
+    var title: String {
+        guard L10n.isEnglish else { return rawValue }
+        switch self {
+        case .brighter: return "Increase Brightness"
+        case .darker: return "Decrease Brightness"
+        case .contrastUp: return "Increase Contrast"
+        case .contrastDown: return "Decrease Contrast"
+        case .gammaUp: return "Increase Gamma"
+        case .gammaDown: return "Decrease Gamma"
+        case .warmer: return "Make Warmer"
+        case .cooler: return "Make Cooler"
+        case .dim: return "Increase Dimming"
+        case .clear: return "Decrease Dimming"
+        case .suspend: return "Pause or Resume Color Adjustments"
+        case .boost: return "Toggle XDR Boost"
+        case .tone: return "Toggle True Tone"
+        case .ambient: return "Toggle Auto-Brightness"
+        case .louder: return "Mixer · Volume Up"
+        case .quieter: return "Mixer · Volume Down"
+        case .mute: return "Mixer · Mute"
+        case .unmute: return "Mixer · Unmute"
+        case .larger: return "Make Interface Larger"
+        case .smaller: return "Make Interface Smaller"
+        case .mode: return "Switch to a Specific Mode"
+        case .scale: return "Switch Between HiDPI and 1×"
+        case .refresh: return "Next Refresh Rate"
+        case .icc: return "Apply a Favorite ICC Profile"
+        case .hdr: return "Toggle HDR"
+        case .rotate: return "Rotate Clockwise"
+        case .left: return "Rotate Counterclockwise"
+        case .upright: return "Reset Rotation"
+        case .primary: return "Set as Main Display"
+        case .connect: return "Connect or Disconnect Display"
+        case .identify: return "Identify Displays"
+        case .virtual: return "Create Virtual Display"
+        case .input: return "Switch Input via DDC"
+        case .power: return "Set Power Mode via DDC"
+        case .group: return "Toggle Display Group"
+        case .match: return "Match Interface Size in Group"
+        case .pause: return "Stream · Pause or Resume"
+        case .flipX: return "Stream · Teleprompter"
+        case .flipY: return "Stream · Flip Vertically"
+        case .turn: return "Stream · Rotate"
+        case .cropLeft: return "Stream · Crop Left"
+        case .cropRight: return "Stream · Crop Right"
+        case .cropTop: return "Stream · Crop Top"
+        case .cropBottom: return "Stream · Crop Bottom"
+        case .resetCrop: return "Stream · Reset Crop"
+        case .fullScreen: return "Stream · Toggle Full Screen"
         }
     }
 }

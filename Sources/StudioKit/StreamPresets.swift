@@ -1,4 +1,5 @@
 import AppKit
+import LumaLanguage
 
 enum PiPLevel: String, CaseIterable, Codable {
     case standard = "Обычное", floating = "Поверх окон", foreground = "Поверх меню"
@@ -131,10 +132,16 @@ enum StreamStorage {
 
     static func save(_ items: [StreamPreset], to file: URL? = nil) throws {
         let path = file ?? url
-        guard items.allSatisfy(\.valid) else { throw StudioError("Проверьте параметры показа и его название.") }
+        guard items.allSatisfy(\.valid) else {
+            throw StudioError(
+                L10n.text("Проверьте параметры показа и его название.", "Check the stream settings and preset name."))
+        }
         let data = try PropertyListEncoder().encode(items)
         guard data.count <= 96 * 1024 * 1024 else {
-            throw StudioError("Шаблоны занимают более 96 МиБ. Сократите число LUT.")
+            throw StudioError(
+                L10n.text(
+                    "Шаблоны занимают более 96 МиБ. Сократите число LUT.",
+                    "Your presets exceed the 96 MiB limit. Remove some LUTs and try again."))
         }
         try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: path, options: .atomic)
@@ -153,14 +160,19 @@ extension NSScreen {
 extension StudioController {
     func saveSession(_ session: CaptureSession, name: String) throws {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, name.count <= 64 else { throw StudioError("Введите название длиной до 64 символов.") }
+        guard !name.isEmpty, name.count <= 64 else {
+            throw StudioError(
+                L10n.text("Введите название длиной до 64 символов.", "Enter a name of up to 64 characters."))
+        }
         guard !presets.contains(where: { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }) else {
-            throw StudioError("Уже есть шаблон с таким именем.")
+            throw StudioError(L10n.text("Уже есть шаблон с таким именем.", "A preset with this name already exists."))
         }
         let request = session.request
         let source = request.sourceID.flatMap(DisplayKey.resolve)
         let destination = DisplayKey.resolve(request.targetID)
-        guard request.targetID == 0 || destination != nil else { throw StudioError("Не найден экран назначения.") }
+        guard request.targetID == 0 || destination != nil else {
+            throw StudioError(L10n.text("Не найден экран назначения.", "The destination display couldn’t be found."))
+        }
         var position: RelativeWindowFrame?
         if destination == nil, let screen = session.window.screen, let key = screen.placementKey {
             position = RelativeWindowFrame(identity: key, window: session.window.frame, visible: screen.visibleFrame)
@@ -190,7 +202,10 @@ extension StudioController {
                 guard let key else { return 0 }
                 let matches = targets.filter { DisplayKey.resolve($0.id) == key }
                 guard matches.count == 1, let match = matches.first else {
-                    throw StudioError("Подключите исходные дисплеи из шаблона «\(item.name)».")
+                    throw StudioError(
+                        L10n.text(
+                            "Подключите исходные дисплеи из шаблона «\(item.name)».",
+                            "Connect the displays used by the “\(item.name)” preset."))
                 }
                 return match.id
             }
@@ -255,7 +270,9 @@ extension StudioController {
                     else { continue }
                     guard CGPreflightScreenCaptureAccess() else {
                         self.streamQueue.removeAll()
-                        self.previewError = "Для автопоказа требуется ранее выданное разрешение на запись экрана."
+                        self.previewError = L10n.text(
+                            "Для автопоказа требуется ранее выданное разрешение на запись экрана.",
+                            "To start a stream automatically, first allow LumaDeck to record the screen.")
                         return
                     }
                     self.restore(item, automatic: true)

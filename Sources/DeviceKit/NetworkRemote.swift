@@ -1,3 +1,4 @@
+import LumaLanguage
 import Foundation
 
 enum RemoteProtocol: String, Identifiable, CaseIterable {
@@ -15,20 +16,38 @@ enum RemoteProtocol: String, Identifiable, CaseIterable {
         switch self {
         case .assistant:
             return
-                "Для VIDAA, Android TV и других устройств, уже подключённых к Home Assistant. Введите IP сервера и сущность media_player."
+                L10n.text(
+                    "Для VIDAA, Android TV и других устройств, уже подключённых к Home Assistant. Введите IP сервера и сущность media_player.",
+                    "For VIDAA, Android TV, and other devices already connected to Home Assistant. Enter the server’s IP address and media_player entity ID."
+                )
         case .roku:
             return
-                "Для телевизоров на Roku OS. Разрешите управление через мобильные приложения в настройках ТВ. Для Hisense с VIDAA выберите Home Assistant."
-        case .samsung: return "Tizen с локальным WebSocket. При первом подключении разрешите управление на телевизоре."
+                L10n.text(
+                    "Для телевизоров на Roku OS. Разрешите управление через мобильные приложения в настройках ТВ. Для Hisense с VIDAA выберите Home Assistant.",
+                    "For TVs running Roku OS. Allow control by mobile apps in your TV settings. For Hisense TVs running VIDAA, choose Home Assistant."
+                )
+        case .samsung:
+            return L10n.text(
+                "Tizen с локальным WebSocket. При первом подключении разрешите управление на телевизоре.",
+                "For Tizen TVs that support local WebSocket connections. Allow remote control on your TV the first time you connect."
+            )
         case .webOS:
             return
-                "Включите управление с мобильных устройств и подтвердите сопряжение на телевизоре. Требуется поддержка SSAP."
+                L10n.text(
+                    "Включите управление с мобильных устройств и подтвердите сопряжение на телевизоре. Требуется поддержка SSAP.",
+                    "Enable mobile device control and confirm pairing on your TV. The TV must support SSAP.")
         case .musicCast:
             return
-                "Ресивер Yamaha Extended Control. Сначала запросите зоны и доступные команды. Сетевой и USB-плеер общие для всех зон."
+                L10n.text(
+                    "Ресивер Yamaha Extended Control. Сначала запросите зоны и доступные команды. Сетевой и USB-плеер общие для всех зон.",
+                    "For receivers that support Yamaha Extended Control. Check for available zones and commands first. All zones share the network and USB player."
+                )
         case .philips:
             return
-                "Для старых телевизоров с открытым JointSpace v1. Для Android TV и защищённого JointSpace v6 используйте Home Assistant."
+                L10n.text(
+                    "Для старых телевизоров с открытым JointSpace v1. Для Android TV и защищённого JointSpace v6 используйте Home Assistant.",
+                    "For older TVs with open access to JointSpace v1. For Android TV and secured JointSpace v6 devices, use Home Assistant."
+                )
         }
     }
 
@@ -77,7 +96,10 @@ struct RemoteAddress {
             bytes.map({ String($0) }).joined(separator: ".") == host,
             bytes[0] == 10 || (bytes[0] == 172 && (16...31).contains(bytes[1])) || (bytes[0] == 192 && bytes[1] == 168)
         else {
-            throw DeviceIssue("Введите частный IPv4-адрес из сети 10.x.x.x, 172.16–31.x.x или 192.168.x.x.")
+            throw DeviceIssue(
+                L10n.text(
+                    "Введите частный IPv4-адрес из сети 10.x.x.x, 172.16–31.x.x или 192.168.x.x.",
+                    "Enter a private IPv4 address in the 10.x.x.x, 172.16–31.x.x, or 192.168.x.x range."))
         }
         self.host = host
         self.kind = kind
@@ -86,14 +108,24 @@ struct RemoteAddress {
         self.entity = kind == .assistant ? entity : ""
         switch kind {
         case .assistant:
-            guard let number = UInt16(port), number > 0 else { throw DeviceIssue("Порт должен быть от 1 до 65535.") }
+            guard let number = UInt16(port), number > 0 else {
+                throw DeviceIssue(L10n.text("Порт должен быть от 1 до 65535.", "Enter a port number from 1 to 65535."))
+            }
             self.port = Int(number)
             guard entity.hasPrefix("media_player."), entity.count > 13, entity.count <= 255,
                 entity.dropFirst(13).utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || $0 == 95 })
-            else { throw DeviceIssue("Проверьте имя сущности, например media_player.living_room.") }
+            else {
+                throw DeviceIssue(
+                    L10n.text(
+                        "Проверьте имя сущности, например media_player.living_room.",
+                        "Check the entity ID. For example, use media_player.living_room."))
+            }
             guard !token.isEmpty, token.utf8.count <= 4096,
                 token.utf8.allSatisfy({ (33...126).contains($0) })
-            else { throw DeviceIssue("Проверьте токен Home Assistant.") }
+            else {
+                throw DeviceIssue(
+                    L10n.text("Проверьте токен Home Assistant.", "Check your Home Assistant access token."))
+            }
         case .roku: self.port = 8060
         case .musicCast: self.port = 80
         case .philips: self.port = 1925
@@ -112,7 +144,7 @@ struct RemoteAddress {
         url.path = path
         if !query.isEmpty { url.queryItems = query }
         guard let address = url.url, address.host == host, address.port == port else {
-            throw DeviceIssue("Ошибка локального адреса.")
+            throw DeviceIssue(L10n.text("Ошибка локального адреса.", "The local address is invalid."))
         }
         var result = URLRequest(
             url: address, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: kind.socket ? 30 : 8)
@@ -128,7 +160,10 @@ struct RemoteAddress {
     func http(_ button: RemoteButton, source: String? = nil, muted: Bool? = nil, zone: YamahaID = .main) throws
         -> URLRequest
     {
-        let unsupported = DeviceIssue("Команда не поддерживается выбранным протоколом.")
+        let unsupported = DeviceIssue(
+            L10n.text(
+                "Команда не поддерживается выбранным протоколом.",
+                "The selected protocol doesn’t support this command."))
         switch kind {
         case .roku:
             if button == .check { return try request("/query/device-info") }
@@ -180,7 +215,8 @@ struct RemoteAddress {
             }
             if button == .source {
                 guard let source, Self.safeSource(source) else {
-                    throw DeviceIssue("Выберите вход из списка устройства.")
+                    throw DeviceIssue(
+                        L10n.text("Выберите вход из списка устройства.", "Choose an input from the device’s list."))
                 }
                 body["source"] = source
             }
@@ -254,7 +290,8 @@ final class NetworkRemote: NSObject, URLSessionTaskDelegate, @unchecked Sendable
                 if button == .mute && (target.kind == .assistant || target.kind == .musicCast) {
                     let info = try await Self.fetch(target.http(.check), session)
                     guard let value = try Self.status(info, target).mute else {
-                        throw DeviceIssue("Нет данных о состоянии звука.")
+                        throw DeviceIssue(
+                            L10n.text("Нет данных о состоянии звука.", "The device didn’t report its mute status."))
                     }
                     muted = !value
                 }
@@ -263,13 +300,16 @@ final class NetworkRemote: NSObject, URLSessionTaskDelegate, @unchecked Sendable
                 if button == .check || target.kind == .musicCast {
                     return try Self.status(reply, target, check: button == .check).result
                 }
-                return RemoteReply(message: "Устройство приняло запрос.")
+                return RemoteReply(message: L10n.text("Устройство приняло запрос.", "The device accepted the request."))
             } catch let error as DeviceIssue {
                 throw error
             } catch {
                 // URL errors can include the endpoint and WebSocket token.
                 throw DeviceIssue(
-                    "Нет ответа. Проверьте адрес, доступ к локальной сети и настройки устройства. Для TLS нужен действительный сертификат."
+                    L10n.text(
+                        "Нет ответа. Проверьте адрес, доступ к локальной сети и настройки устройства. Для TLS нужен действительный сертификат.",
+                        "No response. Check the address, local network access, and device settings. TLS requires a valid certificate."
+                    )
                 )
             }
         } onCancel: {
@@ -283,15 +323,23 @@ final class NetworkRemote: NSObject, URLSessionTaskDelegate, @unchecked Sendable
         try Task.checkCancellation()
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse, http.url == request.url else {
-            throw DeviceIssue("Неожиданный ответ устройства.")
+            throw DeviceIssue(L10n.text("Неожиданный ответ устройства.", "Unexpected response from the device."))
         }
         guard (200...299).contains(http.statusCode) else {
-            if (300...399).contains(http.statusCode) { throw DeviceIssue("Перенаправление заблокировано.") }
-            throw DeviceIssue("Устройство вернуло HTTP \(http.statusCode). Проверьте адрес, протокол и права доступа.")
+            if (300...399).contains(http.statusCode) {
+                throw DeviceIssue(L10n.text("Перенаправление заблокировано.", "Redirect blocked."))
+            }
+            throw DeviceIssue(
+                L10n.text(
+                    "Устройство вернуло HTTP \(http.statusCode). Проверьте адрес, протокол и права доступа.",
+                    "The device returned HTTP \(http.statusCode). Check the address, protocol, and access permissions.")
+            )
         }
         var data = Data()
         for try await byte in bytes {
-            guard data.count < 262144 else { throw DeviceIssue("Слишком большой ответ устройства.") }
+            guard data.count < 262144 else {
+                throw DeviceIssue(L10n.text("Слишком большой ответ устройства.", "The device’s response is too large."))
+            }
             data.append(byte)
         }
         return data
@@ -300,10 +348,12 @@ final class NetworkRemote: NSObject, URLSessionTaskDelegate, @unchecked Sendable
     static func status(_ data: Data, _ target: RemoteAddress, check: Bool = true) throws -> (
         result: RemoteReply, mute: Bool?
     ) {
-        let invalid = DeviceIssue("Ответ не соответствует выбранному протоколу.")
+        let invalid = DeviceIssue(
+            L10n.text(
+                "Ответ не соответствует выбранному протоколу.", "The response doesn’t match the selected protocol."))
         if target.kind == .roku {
             guard String(decoding: data, as: UTF8.self).contains("<device-info") else { throw invalid }
-            return (.init(message: "Roku ECP доступен."), nil)
+            return (.init(message: L10n.text("Roku ECP доступен.", "Roku ECP is available.")), nil)
         }
         guard let body = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw invalid }
         switch target.kind {
@@ -313,23 +363,35 @@ final class NetworkRemote: NSObject, URLSessionTaskDelegate, @unchecked Sendable
             else { throw invalid }
             let sources = (attrs["source_list"] as? [String] ?? []).filter(RemoteAddress.safeSource)
             let names = [
-                "off": "выключено", "on": "включено", "playing": "воспроизведение", "paused": "пауза",
-                "idle": "ожидание",
-                "standby": "ожидание", "unknown": "неизвестно", "unavailable": "недоступно",
+                "off": L10n.text("выключено", "off"), "on": L10n.text("включено", "on"),
+                "playing": L10n.text("воспроизведение", "playing"), "paused": L10n.text("пауза", "paused"),
+                "idle": L10n.text("ожидание", "on standby"),
+                "standby": L10n.text("ожидание", "on standby"), "unknown": L10n.text("неизвестно", "unknown"),
+                "unavailable": L10n.text("недоступно", "unavailable"),
             ]
             return (
-                .init(message: "Состояние — " + (names[state] ?? "на связи"), sources: Array(Set(sources)).sorted()),
+                .init(
+                    message: L10n.text("Состояние — ", "Status — ")
+                        + (names[state] ?? L10n.text("на связи", "connected")), sources: Array(Set(sources)).sorted()),
                 attrs["is_volume_muted"] as? Bool
             )
         case .musicCast:
             guard let code = body["response_code"] as? Int else { throw invalid }
-            guard code == 0 else { throw DeviceIssue("MusicCast отклонил запрос (код \(code)).") }
+            guard code == 0 else {
+                throw DeviceIssue(
+                    L10n.text(
+                        "MusicCast отклонил запрос (код \(code)).", "MusicCast rejected the request (code \(code))."))
+            }
             return (
-                .init(message: check ? "Ресивер MusicCast доступен." : "Ресивер принял запрос."), body["mute"] as? Bool
+                .init(
+                    message: check
+                        ? L10n.text("Ресивер MusicCast доступен.", "The MusicCast receiver is available.")
+                        : L10n.text("Ресивер принял запрос.", "The receiver accepted the request.")),
+                body["mute"] as? Bool
             )
         case .philips:
             guard body["model"] != nil || body["name"] != nil || body["softwareversion"] != nil else { throw invalid }
-            return (.init(message: "JointSpace доступен."), nil)
+            return (.init(message: L10n.text("JointSpace доступен.", "JointSpace is available.")), nil)
         default: throw invalid
         }
     }

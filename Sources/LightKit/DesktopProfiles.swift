@@ -1,3 +1,4 @@
+import LumaLanguage
 import AppKit
 import LightBridge
 import SwiftUI
@@ -147,22 +148,36 @@ struct DesktopGradeView: View {
                     if let until = profiles.deadline[id] {
                         TimelineView(.periodic(from: .now, by: 1)) { context in
                             Text(
-                                "Возврат к прежнему профилю через \(max(0,Int(ceil(until.timeIntervalSince(context.date))))) с"
+                                L10n.text(
+                                    "Возврат к прежнему профилю через \(max(0,Int(ceil(until.timeIntervalSince(context.date))))) с",
+                                    "Restoring the previous profile in \(max(0,Int(ceil(until.timeIntervalSince(context.date))))) s"
+                                )
                             )
                             .monospacedDigit().font(.headline)
                         }
                     } else {
-                        Label("Временный профиль активен", systemImage: "checkmark.circle.fill")
+                        Label(
+                            L10n.text("Временный профиль активен", "Temporary profile active"),
+                            systemImage: "checkmark.circle.fill")
                     }
                     HStack {
-                        Button("Вернуть прежний профиль") { profiles.restore(id) }
+                        Button(L10n.text("Вернуть прежний профиль", "Restore Previous Profile")) {
+                            profiles.restore(id)
+                        }
                         if profiles.deadline[id] != nil {
-                            Button("Оставить до выхода") { profiles.keep(id) }.buttonStyle(.borderedProminent)
+                            Button(L10n.text("Оставить до выхода", "Keep Until Quit")) { profiles.keep(id) }
+                                .buttonStyle(.borderedProminent)
                         }
                     }
                 } else if profiles.recovery(id) != nil {
-                    Text("Осталась запись о временном профиле. LumaDeck проверит, нужно ли возвращать предыдущий.")
-                    Button("Проверить и восстановить") { profiles.restore(id, afterCrash: true) }
+                    Text(
+                        L10n.text(
+                            "Осталась запись о временном профиле. LumaDeck проверит, нужно ли возвращать предыдущий.",
+                            "LumaDeck found a temporary profile from a previous session. Check whether the original profile needs to be restored."
+                        ))
+                    Button(L10n.text("Проверить и восстановить", "Check and Restore")) {
+                        profiles.restore(id, afterCrash: true)
+                    }
                 } else {
                     editor.disabled(working)
                 }
@@ -171,12 +186,15 @@ struct DesktopGradeView: View {
                         .foregroundStyle(.orange).font(.callout).fixedSize(horizontal: false, vertical: true)
                 }
                 Text(
-                    "Экспериментальный SDR-профиль ColorSync. Влияет на приложения с управлением цветом. HDR и отдельные приложения могут игнорировать профиль. При выходе LumaDeck возвращает исходный профиль."
+                    L10n.text(
+                        "Экспериментальный SDR-профиль ColorSync. Влияет на приложения с управлением цветом. HDR и отдельные приложения могут игнорировать профиль. При выходе LumaDeck возвращает исходный профиль.",
+                        "This experimental SDR ColorSync profile affects color-managed apps. HDR content and some apps may ignore it. LumaDeck restores the original profile when you quit."
+                    )
                 )
                 .foregroundStyle(.secondary).font(.callout).fixedSize(horizontal: false, vertical: true)
             }.frame(maxWidth: .infinity, alignment: .leading).padding(9)
         } label: {
-            Label("3D LUT рабочего стола", systemImage: "cube.transparent").font(.headline)
+            Label(L10n.text("3D LUT рабочего стола", "Desktop 3D LUT"), systemImage: "cube.transparent").font(.headline)
         }
         .onDisappear {
             pending?.cancel()
@@ -188,38 +206,43 @@ struct DesktopGradeView: View {
     private var editor: some View {
         VStack(alignment: .leading, spacing: 11) {
             HStack {
-                Button("Открыть .cube…") { choose() }
+                Button(L10n.text("Открыть .cube…", "Open .cube File…")) { choose() }
                 if let lut = grade.cube {
                     Text(lut.name).lineLimit(1).truncationMode(.middle)
                     Text("\(lut.dimension)³").foregroundStyle(.secondary)
-                    Button("Убрать") { grade.cube = nil }.buttonStyle(.link)
+                    Button(L10n.text("Убрать", "Remove")) { grade.cube = nil }.buttonStyle(.link)
                 } else {
-                    Text("Можно настроить цвет без файла.").foregroundStyle(.secondary).font(.callout)
+                    Text(L10n.text("Можно настроить цвет без файла.", "You can adjust colors without loading a file."))
+                        .foregroundStyle(.secondary).font(.callout)
                 }
             }
-            Picker("Цветовое пространство", selection: $grade.p3) {
+            Picker(L10n.text("Цветовое пространство", "Color space"), selection: $grade.p3) {
                 Text("sRGB").tag(false)
                 Text("Display P3").tag(true)
             }.pickerStyle(.segmented)
-            gradeControl("Насыщенность", $grade.saturation, 0...2)
-            gradeControl("Цветовой тон", $grade.hue, -180...180, angle: true)
-            gradeControl("Тени", $grade.shadows, -1...1)
-            gradeControl("Светлые тона", $grade.highlights, -1...1)
-            gradeControl("Интенсивность", $grade.intensity, 0...1)
+            gradeControl(L10n.text("Насыщенность", "Saturation"), $grade.saturation, 0...2)
+            gradeControl(L10n.text("Цветовой тон", "Hue"), $grade.hue, -180...180, angle: true)
+            gradeControl(L10n.text("Тени", "Shadows"), $grade.shadows, -1...1)
+            gradeControl(L10n.text("Светлые тона", "Highlights"), $grade.highlights, -1...1)
+            gradeControl(L10n.text("Интенсивность", "Intensity"), $grade.intensity, 0...1)
             let current = controller.settings(id)
             let conflict = current.hasColor || current.boost > 1
             if conflict {
-                Text("Перед применением ICC сбросьте цветокоррекцию и выключите усиление XDR.")
-                    .font(.callout).foregroundStyle(.secondary)
+                Text(
+                    L10n.text(
+                        "Перед применением ICC сбросьте цветокоррекцию и выключите усиление XDR.",
+                        "Reset color adjustments and turn off XDR Boost before applying an ICC profile.")
+                )
+                .font(.callout).foregroundStyle(.secondary)
             }
             HStack {
                 if working { ProgressView().controlSize(.small) }
-                Button("Сбросить") {
+                Button(L10n.text("Сбросить", "Reset")) {
                     grade = DesktopGrade(); error = nil
                 }
                 Spacer()
-                Button("Экспорт ICC…") { build(export: true) }
-                Button("Примерить на 15 с") { build(export: false) }
+                Button(L10n.text("Экспорт ICC…", "Export ICC Profile…")) { build(export: true) }
+                Button(L10n.text("Примерить на 15 с", "Preview for 15 Seconds")) { build(export: false) }
                     .buttonStyle(.borderedProminent)
                     .disabled(conflict || grade.isNeutral || CGDisplayIsInMirrorSet(id) != 0)
             }
@@ -232,8 +255,10 @@ struct DesktopGradeView: View {
         HStack {
             Text(label).frame(width: 120, alignment: .leading)
             Slider(value: binding, in: range, step: angle ? 1 : 0.01).accessibilityLabel(label)
-            Text(String(Int((binding.wrappedValue * (angle ? 1 : 100)).rounded())) + (angle ? "°" : " %"))
-                .monospacedDigit().foregroundStyle(.secondary).frame(width: 58, alignment: .trailing)
+            Text(
+                String(Int((binding.wrappedValue * (angle ? 1 : 100)).rounded())) + (angle ? "°" : L10n.text(" %", "%"))
+            )
+            .monospacedDigit().foregroundStyle(.secondary).frame(width: 58, alignment: .trailing)
         }
     }
 
@@ -281,7 +306,9 @@ struct DesktopGradeView: View {
                     let settings = controller.settings(id)
                     guard !settings.hasColor, settings.boost == 1 else { throw GradeError.unavailable }
                     guard !controller.live.preparing, controller.live.members[id] == nil else {
-                        error = "Перед примеркой ICC остановите живые фильтры."
+                        error = L10n.text(
+                            "Перед примеркой ICC остановите живые фильтры.",
+                            "Stop live filters before previewing an ICC profile.")
                         return
                     }
                     try profiles.preview(data, on: id, identity: identity)

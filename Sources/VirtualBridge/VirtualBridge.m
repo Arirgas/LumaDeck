@@ -83,21 +83,25 @@ static void failure(NSError **error, NSString *message) {
                                serial:(uint32_t)serial
                       additionalModes:(NSArray<NSArray<NSNumber *> *> *)additionalModes
                              diagonal:(double)diagonal
+                              english:(BOOL)english
                                 error:(NSError **)error {
     self = [super init];
     if (!self) return nil;
     if (![LDVirtualPanel isSupported]) {
-        failure(error, @"Эта версия macOS не поддерживает виртуальные экраны LumaDeck.");
+        failure(error, english ? @"This version of macOS doesn’t support LumaDeck virtual displays."
+                               : @"Эта версия macOS не поддерживает виртуальные экраны LumaDeck.");
         return nil;
     }
     if (hdr && ![LDVirtualPanel canRequestHDR]) {
-        failure(error, @"Эта версия macOS не поддерживает запрос режима HDR.");
+        failure(error, english ? @"This version of macOS doesn’t support HDR requests for virtual displays."
+                               : @"Эта версия macOS не поддерживает запрос режима HDR.");
         return nil;
     }
     uint32_t scale = retina ? 2 : 1;
     if (!serial || width < 320 || height < 320 || width > 8192 / scale || height > 8192 / scale ||
         !(refresh >= 24 && refresh <= 240)) {
-        failure(error, @"Проверьте размер виртуального экрана и частоту.");
+        failure(error, english ? @"Check the virtual display size and refresh rate."
+                               : @"Проверьте размер виртуального экрана и частоту.");
         return nil;
     }
 
@@ -111,21 +115,24 @@ static void failure(NSError **error, NSString *message) {
         desc.serialNumber = serial;
         uint32_t maxWidth = width, maxHeight = height;
         if (additionalModes.count >= (retina ? 100 : 200) || !(diagonal == 0 || (diagonal >= 0.1 && diagonal <= 1000))) {
-            failure(error, @"Проверьте число режимов и диагональ.");
+            failure(error, english ? @"Check the number of display modes and the diagonal size."
+                                   : @"Проверьте число режимов и диагональ.");
             return nil;
         }
         for (NSArray<NSNumber *> *entry in additionalModes) {
             if (entry.count != 3 || entry[0].unsignedIntValue < 320 || entry[1].unsignedIntValue < 320 ||
                 entry[0].unsignedIntValue > 8192 / scale || entry[1].unsignedIntValue > 8192 / scale ||
                 !(entry[2].doubleValue >= 24 && entry[2].doubleValue <= 240)) {
-                failure(error, @"Некорректный дополнительный режим.");
+                failure(error, english ? @"An additional display mode is invalid."
+                                       : @"Некорректный дополнительный режим.");
                 return nil;
             }
             maxWidth = MAX(maxWidth, entry[0].unsignedIntValue);
             maxHeight = MAX(maxHeight, entry[1].unsignedIntValue);
         }
         if (maxWidth * maxHeight * scale * scale > 8192 * 4320) {
-            failure(error, @"Слишком большой буфер виртуального дисплея.");
+            failure(error, english ? @"The virtual display buffer is too large."
+                                   : @"Слишком большой буфер виртуального дисплея.");
             return nil;
         }
         desc.maxPixelsWide = maxWidth * scale;
@@ -145,7 +152,8 @@ static void failure(NSError **error, NSString *message) {
                               : [candidate initWithWidth:width height:height refreshRate:refresh];
         id<LDSettings> settings = [NSClassFromString(@"CGVirtualDisplaySettings") new];
         if (!mode || !settings || !desc) {
-            failure(error, @"Не удалось подготовить режим виртуального экрана.");
+            failure(error, english ? @"LumaDeck couldn’t prepare the virtual display mode."
+                                   : @"Не удалось подготовить режим виртуального экрана.");
             return nil;
         }
         settings.hiDPI = retina ? 1 : 0;
@@ -157,7 +165,8 @@ static void failure(NSError **error, NSString *message) {
                                    : [blank initWithWidth:entry[0].unsignedIntValue height:entry[1].unsignedIntValue
                                               refreshRate:entry[2].doubleValue];
             if (!extra) {
-                failure(error, @"macOS не приняла дополнительный режим.");
+                failure(error, english ? @"macOS rejected an additional display mode."
+                                       : @"macOS не приняла дополнительный режим.");
                 return nil;
             }
             [modes addObject:extra];
@@ -165,12 +174,15 @@ static void failure(NSError **error, NSString *message) {
         settings.modes = modes;
         _registration = [(id<LDPanel>)[NSClassFromString(@"CGVirtualDisplay") alloc] initWithDescriptor:desc];
         if (!_registration || ![_registration applySettings:settings] || !_registration.displayID) {
-            failure(error, @"macOS отклонила режим. Уменьшите разрешение или частоту.");
+            failure(error, english ? @"macOS rejected this display mode. Reduce the resolution or refresh rate."
+                                   : @"macOS отклонила режим. Уменьшите разрешение или частоту.");
             return nil;
         }
         _displayID = _registration.displayID;
     } @catch (NSException *exception) {
-        failure(error, [NSString stringWithFormat:@"Не удалось создать виртуальный экран (%@).", exception.name]);
+        NSString *format = english ? @"LumaDeck couldn’t create the virtual display (%@)."
+                                   : @"Не удалось создать виртуальный экран (%@).";
+        failure(error, [NSString stringWithFormat:format, exception.name]);
         return nil;
     }
     return self;

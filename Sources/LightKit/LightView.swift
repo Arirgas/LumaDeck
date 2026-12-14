@@ -1,3 +1,4 @@
+import LumaLanguage
 import SwiftUI
 
 @MainActor
@@ -35,56 +36,75 @@ public struct LightView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            section("Свет", symbol: "sun.max") {
+            section(L10n.text("Свет", "Brightness"), symbol: "sun.max") {
                 slider(
-                    controller.hasHardware(id) ? "Яркость" : "Яркость ПО", \.brightness, 0...1,
+                    controller.hasHardware(id)
+                        ? L10n.text("Яркость", "Brightness") : L10n.text("Яркость ПО", "Software brightness"),
+                    \.brightness, 0...1,
                     step: 0.01, value: percent(settings.brightness), showsReset: false)
-                slider("Затемнение", \.dimming, 0...0.9, step: 0.01, value: percent(settings.dimming))
+                slider(
+                    L10n.text("Затемнение", "Dimming"), \.dimming, 0...0.9, step: 0.01, value: percent(settings.dimming)
+                )
 
                 ScreenshotOptions()
                 if controller.supportsBoost(id) {
                     Divider()
                     slider(
-                        "Усиление XDR", \.boost, 1...controller.gainLimit(id), step: 0.01, value: factor(settings.boost)
+                        L10n.text("Усиление XDR", "XDR Boost"), \.boost, 1...controller.gainLimit(id), step: 0.01,
+                        value: factor(settings.boost)
                     )
                     Toggle(
-                        "Поддерживать готовность EDR",
+                        L10n.text("Поддерживать готовность EDR", "Keep EDR ready"),
                         isOn: Binding(
                             get: { controller.standby(id) }, set: { controller.prepareEDR($0, for: id) })
                     )
                     .toggleStyle(.switch).controlSize(.small)
                     if controller.standby(id) {
                         Text(
-                            "Светлая точка в углу запрашивает запас EDR даже при 1,00×. Это ускоряет переход к усилению и расходует энергию."
+                            L10n.text(
+                                "Светлая точка в углу запрашивает запас EDR даже при 1,00×. Это ускоряет переход к усилению и расходует энергию.",
+                                "A bright dot in the corner requests EDR headroom even at 1.00×. This makes brightness boost respond faster and uses more power."
+                            )
                         )
                         .foregroundStyle(.secondary).font(.callout).fixedSize(horizontal: false, vertical: true)
                     }
                     ReferenceView(model: controller.reference, controller: controller, id: id).id(id)
                     if controller.gainLimit(id) < 2 {
                         HStack {
-                            Text("Предел после проверки белого · " + factor(controller.gainLimit(id)))
-                            Button("Снять предел") { controller.setGainLimit(2, for: id) }
+                            Text(
+                                L10n.text("Предел после проверки белого · ", "White test limit · ")
+                                    + factor(controller.gainLimit(id)))
+                            Button(L10n.text("Снять предел", "Remove Limit")) { controller.setGainLimit(2, for: id) }
                         }.font(.callout)
                     }
                     HStack(spacing: 8) {
-                        Label("Эксперимент", systemImage: "flask")
+                        Label(L10n.text("Эксперимент", "Experimental"), systemImage: "flask")
                         if settings.boost > 1 || controller.standby(id) {
                             Spacer()
                             TimelineView(.periodic(from: .now, by: 1)) { _ in
-                                Text("Запас EDR сейчас  " + factor(controller.availableHeadroom(id)))
-                                    .monospacedDigit()
+                                Text(
+                                    L10n.text("Запас EDR сейчас  ", "Current EDR headroom  ")
+                                        + factor(controller.availableHeadroom(id))
+                                )
+                                .monospacedDigit()
                             }
                         }
                     }
                     .font(.callout.weight(.medium))
                     Text(
-                        "macOS ограничивает усиление. Оно повышает расход энергии и может исказить цвета HDR. Для точной работы с цветом верните 1,00×."
+                        L10n.text(
+                            "macOS ограничивает усиление. Оно повышает расход энергии и может исказить цвета HDR. Для точной работы с цветом верните 1,00×.",
+                            "macOS limits the boost. Boosting brightness uses more power and may distort HDR colors. For accurate colors, set the boost to 1.00×."
+                        )
                     )
                     .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 } else {
                     Text(
-                        "Для усиления нужен экран с запасом EDR, Metal и доступной таблицей цвета. Видеоповтор должен быть выключен."
+                        L10n.text(
+                            "Для усиления нужен экран с запасом EDR, Metal и доступной таблицей цвета. Видеоповтор должен быть выключен.",
+                            "Brightness boost requires Metal, EDR headroom, and access to the display’s color lookup table. Turn off screen mirroring."
+                        )
                     )
                     .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -95,39 +115,58 @@ public struct LightView: View {
             LightingEnvironmentView(model: controller.environment, id: id).id(id)
             PanelControlsView(controller: controller, controls: controller.panelControls, id: id).id(id)
 
-            section("Баланс белого", symbol: "thermometer.medium") {
+            section(L10n.text("Баланс белого", "White Balance"), symbol: "thermometer.medium") {
                 HStack(spacing: 8) {
-                    preset("Вечер", kelvin: 3400, color: .orange)
-                    preset("Бумага", kelvin: 5000, color: .yellow)
-                    preset("Дневной", kelvin: 6500, color: Color(nsColor: .lightGray))
-                    preset("Холодный", kelvin: 8200, color: .cyan)
+                    preset(L10n.text("Вечер", "Evening"), kelvin: 3400, color: .orange)
+                    preset(L10n.text("Бумага", "Paper"), kelvin: 5000, color: .yellow)
+                    preset(L10n.text("Дневной", "Daylight"), kelvin: 6500, color: Color(nsColor: .lightGray))
+                    preset(L10n.text("Холодный", "Cool"), kelvin: 8200, color: .cyan)
                 }
-                slider("Температура", \.temperature, 2500...9000, step: 50, value: "\(Int(settings.temperature)) К")
-                slider("Оттенок", \.tint, -1...1, step: 0.02, value: percent(settings.tint))
-                    .help("Влево — зеленее, вправо — больше пурпурного")
+                slider(
+                    L10n.text("Температура", "Temperature"), \.temperature, 2500...9000, step: 50,
+                    value: L10n.text("\(Int(settings.temperature)) К", "\(Int(settings.temperature)) K"))
+                slider(L10n.text("Оттенок", "Tint"), \.tint, -1...1, step: 0.02, value: percent(settings.tint))
+                    .help(
+                        L10n.text(
+                            "Влево — зеленее, вправо — больше пурпурного",
+                            "Move left for more green or right for more magenta"))
             }
 
-            section("Тон и каналы", symbol: "slider.horizontal.3") {
-                slider("Гамма", \.gamma, 0.6...1.8, step: 0.01, value: factor(settings.gamma))
-                slider("Контраст", \.contrast, 0.6...1.5, step: 0.01, value: percent(settings.contrast))
+            section(L10n.text("Тон и каналы", "Tone & Color Channels"), symbol: "slider.horizontal.3") {
+                slider(L10n.text("Гамма", "Gamma"), \.gamma, 0.6...1.8, step: 0.01, value: factor(settings.gamma))
+                slider(
+                    L10n.text("Контраст", "Contrast"), \.contrast, 0.6...1.5, step: 0.01,
+                    value: percent(settings.contrast))
                 Divider()
-                slider("Красный", \.red, 0.5...1.25, step: 0.01, value: percent(settings.red), tint: .red)
-                slider("Зелёный", \.green, 0.5...1.25, step: 0.01, value: percent(settings.green), tint: .green)
-                slider("Синий", \.blue, 0.5...1.25, step: 0.01, value: percent(settings.blue), tint: .blue)
-                DisclosureGroup("Гамма по каналам") {
+                slider(
+                    L10n.text("Красный", "Red"), \.red, 0.5...1.25, step: 0.01, value: percent(settings.red), tint: .red
+                )
+                slider(
+                    L10n.text("Зелёный", "Green"), \.green, 0.5...1.25, step: 0.01, value: percent(settings.green),
+                    tint: .green)
+                slider(
+                    L10n.text("Синий", "Blue"), \.blue, 0.5...1.25, step: 0.01, value: percent(settings.blue),
+                    tint: .blue)
+                DisclosureGroup(L10n.text("Гамма по каналам", "Gamma by Channel")) {
                     VStack(spacing: 10) {
                         slider(
-                            "Красный", \.redGamma, 0.6...1.8, step: 0.01, value: factor(settings.redGamma), tint: .red)
+                            L10n.text("Красный", "Red"), \.redGamma, 0.6...1.8, step: 0.01,
+                            value: factor(settings.redGamma), tint: .red)
                         slider(
-                            "Зелёный", \.greenGamma, 0.6...1.8, step: 0.01, value: factor(settings.greenGamma),
+                            L10n.text("Зелёный", "Green"), \.greenGamma, 0.6...1.8, step: 0.01,
+                            value: factor(settings.greenGamma),
                             tint: .green)
                         slider(
-                            "Синий", \.blueGamma, 0.6...1.8, step: 0.01, value: factor(settings.blueGamma), tint: .blue)
+                            L10n.text("Синий", "Blue"), \.blueGamma, 0.6...1.8, step: 0.01,
+                            value: factor(settings.blueGamma), tint: .blue)
                     }.padding(.vertical, 8)
                 }
                 Divider()
                 Text(
-                    "Коррекция использует таблицу цвета macOS. На некоторых Mac драйвер может принять изменения без видимого эффекта."
+                    L10n.text(
+                        "Коррекция использует таблицу цвета macOS. На некоторых Mac драйвер может принять изменения без видимого эффекта.",
+                        "Color adjustments use the macOS color lookup table. On some Macs, the driver may accept changes with no visible effect."
+                    )
                 )
                 .font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -137,11 +176,13 @@ public struct LightView: View {
             DesktopGradeView(profiles: controller.desktopProfiles, controller: controller, id: id).id(id)
 
             HStack {
-                Button("Сбросить цвет") { controller.apply(settings.clearingColor(), for: id) }
-                    .disabled(!settings.hasColor)
+                Button(L10n.text("Сбросить цвет", "Reset Color")) {
+                    controller.apply(settings.clearingColor(), for: id)
+                }
+                .disabled(!settings.hasColor)
                 Spacer()
-                Button("Сбросить все эффекты") { controller.reset(id) }
-                    .help("Аппаратная яркость останется без изменений")
+                Button(L10n.text("Сбросить все эффекты", "Reset All Effects")) { controller.reset(id) }
+                    .help(L10n.text("Аппаратная яркость останется без изменений", "Hardware brightness stays the same"))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -179,7 +220,7 @@ public struct LightView: View {
         tint: Color = .accentColor, showsReset: Bool = true
     ) -> some View {
         HStack(spacing: 10) {
-            Text(label).frame(width: 113, alignment: .leading)
+            Text(label).frame(width: L10n.isEnglish ? 136 : 113, alignment: .leading)
             Slider(value: binding(key), in: range, step: step)
                 .tint(tint)
                 .accessibilityLabel(label)
@@ -191,7 +232,7 @@ public struct LightView: View {
             } label: {
                 Image(systemName: "arrow.counterclockwise").frame(width: 16)
             }
-            .help("Сбросить «\(label)»")
+            .help(L10n.text("Сбросить «\(label)»", "Reset \(label)"))
             .buttonStyle(.borderless)
             .disabled(!showsReset || abs(settings[keyPath: key] - LightSettings()[keyPath: key]) < 0.0001)
             .opacity(showsReset ? 1 : 0)
@@ -211,12 +252,14 @@ public struct LightView: View {
             .frame(maxWidth: .infinity)
             .fontWeight(active ? .semibold : .regular)
         }
-        .help("\(Int(kelvin)) К")
+        .help(L10n.text("\(Int(kelvin)) К", "\(Int(kelvin)) K"))
     }
 
-    private func percent(_ value: Double) -> String { "\(Int((value * 100).rounded())) %" }
+    private func percent(_ value: Double) -> String {
+        L10n.text("\(Int((value * 100).rounded())) %", "\(Int((value * 100).rounded()))%")
+    }
 
     private func factor(_ value: Double) -> String {
-        value.formatted(.number.locale(Locale(identifier: "ru_RU")).precision(.fractionLength(2))) + "×"
+        value.formatted(.number.locale(Locale(identifier: L10n.language)).precision(.fractionLength(2))) + "×"
     }
 }

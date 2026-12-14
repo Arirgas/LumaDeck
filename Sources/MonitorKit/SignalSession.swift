@@ -1,3 +1,4 @@
+import LumaLanguage
 import AppKit
 import Combine
 import MonitorBridge
@@ -9,7 +10,8 @@ enum SignalValue: Equatable {
     var description: String {
         switch self {
         case .mode(let mode): return mode.description
-        case let .panel(setting, value): return setting.title + (value ? " · вкл." : " · выкл.")
+        case let .panel(setting, value):
+            return setting.title + (value ? L10n.text(" · вкл.", " · on") : L10n.text(" · выкл.", " · off"))
         }
     }
 
@@ -29,7 +31,10 @@ enum SignalValue: Equatable {
                 CGDisplayIsInMirrorSet(device.id) == 0
             else { throw DDCError.unsupported }
             guard LDMRequestLinkMode(device.id, link.uuid as CFString, link.seed, link.current.id, mode.id) else {
-                throw OverrideError("QuartzCore отклонил запрос формата. Перечитайте параметры дисплея.")
+                throw OverrideError(
+                    L10n.text(
+                        "QuartzCore отклонил запрос формата. Перечитайте параметры дисплея.",
+                        "QuartzCore rejected the requested format. Refresh the display settings."))
             }
         case let .panel(setting, value): try info.write(setting, value: value, device: device)
         }
@@ -63,26 +68,43 @@ enum SignalValue: Equatable {
         let keep = accepted && !Task.isCancelled && confirm()
         guard let current = read() else {
             throw OverrideError(
-                "Потеряна связь с исходным дисплеем. Откат не подтверждён. Если экран погас, переподключите кабель.")
+                L10n.text(
+                    "Потеряна связь с исходным дисплеем. Откат не подтверждён. Если экран погас, переподключите кабель.",
+                    "Lost contact with the original display. Couldn’t confirm the previous settings were restored. If the screen is blank, reconnect the cable."
+                ))
         }
         if keep && current == requested { return true }
         if current == original {
             if !accepted || keep {
-                throw OverrideError("Драйвер сохранил прежнее состояние. Изменение не подтверждено.")
+                throw OverrideError(
+                    L10n.text(
+                        "Драйвер сохранил прежнее состояние. Изменение не подтверждено.",
+                        "The driver kept the previous settings. The change couldn’t be confirmed."))
             }
             return false
         }
         guard current == requested else {
-            throw OverrideError("Параметры изменены другой программой или системой. Чужие изменения сохранены.")
+            throw OverrideError(
+                L10n.text(
+                    "Параметры изменены другой программой или системой. Чужие изменения сохранены.",
+                    "Another app or macOS changed the settings. Those changes have been preserved."))
         }
         do {
             try send(requested, original)
             guard await observe(original) else { throw DDCError.unconfirmed }
         } catch {
             throw OverrideError(
-                "Не удалось подтвердить возврат. Проверьте изображение и при необходимости переподключите дисплей.")
+                L10n.text(
+                    "Не удалось подтвердить возврат. Проверьте изображение и при необходимости переподключите дисплей.",
+                    "Couldn’t confirm the previous settings were restored. Check the picture and reconnect the display if needed."
+                ))
         }
-        if !accepted { throw OverrideError("Новый режим не подтвердился. Восстановлено прежнее состояние.") }
+        if !accepted {
+            throw OverrideError(
+                L10n.text(
+                    "Новый режим не подтвердился. Восстановлено прежнее состояние.",
+                    "The new mode couldn’t be confirmed. The previous settings were restored."))
+        }
         return false
     }
 
@@ -177,10 +199,14 @@ struct ProtectedSignal {
         guard let rule = active(device, for: transfer), rule.device == device,
             let live = SignalInfo.read(for: device), live.matches(rule.baseline),
             let stored = StoredSignal(identity: StoredSignal.identity(device), info: live, color: rule.color)
-        else { throw OverrideError("Проверьте, что сохранённый формат сейчас активен.") }
+        else {
+            throw OverrideError(
+                L10n.text("Проверьте, что сохранённый формат сейчас активен.", "Make sure the saved format is active."))
+        }
         try device.requireCurrent()
         guard persistent.count < 64 || persistent[stored.key] != nil else {
-            throw OverrideError("Сохранено 64 правила защиты.")
+            throw OverrideError(
+                L10n.text("Сохранено 64 правила защиты.", "You’ve reached the limit of 64 protection rules."))
         }
         persistent[stored.key] = stored
         persist()
@@ -218,7 +244,8 @@ struct ProtectedSignal {
 
     func apply(_ value: SignalValue, device: OverrideDevice, baseline: SignalInfo) async throws -> String {
         guard applicationReady(), !busy, !EDIDPreview.pending else {
-            throw OverrideError("Сначала завершите другую проверку дисплея.")
+            throw OverrideError(
+                L10n.text("Сначала завершите другую проверку дисплея.", "Finish the other display check first."))
         }
         busy = true
         defer { busy = false; revision += 1 }
@@ -230,20 +257,26 @@ struct ProtectedSignal {
                 try protect(device, baseline: fresh)
             } else {
                 remove(device, eotf: mode.color.eotf)
-                return "Изменение принято. Защита снята, так как повторное чтение не удалось."
+                return L10n.text(
+                    "Изменение принято. Защита снята, так как повторное чтение не удалось.",
+                    "Change accepted. Protection was removed because the settings couldn’t be read again.")
             }
         }
-        return kept ? "Драйвер подтвердил изменение." : "Восстановлено прежнее состояние."
+        return kept
+            ? L10n.text("Драйвер подтвердил изменение.", "The driver confirmed the change.")
+            : L10n.text("Восстановлено прежнее состояние.", "The previous settings were restored.")
     }
 
     private static func confirmImage(_ value: SignalValue) -> Bool {
         let alert = NSAlert()
-        alert.messageText = "Изображение видно?"
+        alert.messageText = L10n.text("Изображение видно?", "Can you see the image?")
         alert.informativeText =
             value.description
-            + "\nЕсли не подтвердить за 20 секунд, приложение попытается восстановить прежнее состояние."
-        alert.addButton(withTitle: "Вернуть")
-        alert.addButton(withTitle: "Оставить")
+            + L10n.text(
+                "\nЕсли не подтвердить за 20 секунд, приложение попытается восстановить прежнее состояние.",
+                "\nIf you don’t confirm within 20 seconds, LumaDeck will try to restore the previous settings.")
+        alert.addButton(withTitle: L10n.text("Вернуть", "Revert"))
+        alert.addButton(withTitle: L10n.text("Оставить", "Keep"))
         let timer = Timer(timeInterval: 20, repeats: false) { _ in
             MainActor.assumeIsolated {
                 if NSApp.modalWindow === alert.window { NSApp.abortModal() } else { alert.window.close() }
@@ -301,12 +334,16 @@ struct ProtectedSignal {
                 let target = ProtectedSignal.candidate(rule.color, baseline: rule.baseline, live: info)
             else {
                 status[device.uuid] =
-                    "Защита приостановлена. Текущая развёртка изменилась или сохранённый формат недоступен."
+                    L10n.text(
+                        "Защита приостановлена. Текущая развёртка изменилась или сохранённый формат недоступен.",
+                        "Protection paused. The timing has changed or the saved format is unavailable.")
                 continue
             }
             if let last = rule.lastAttempt, Date().timeIntervalSince(last) < 90 {
                 remove(device, eotf: rule.color.eotf)
-                status[device.uuid] = "Защита выключена. Система повторно сменила формат менее чем за 90 секунд."
+                status[device.uuid] = L10n.text(
+                    "Защита выключена. Система повторно сменила формат менее чем за 90 секунд.",
+                    "Protection turned off. macOS changed the format again within 90 seconds.")
                 return
             }
             saved[key]?.lastAttempt = Date()
@@ -315,10 +352,14 @@ struct ProtectedSignal {
             do {
                 let restored = try await SignalTransaction.run(
                     device: device, reference: info, requested: .mode(target), confirm: { true })
-                if restored { status[device.uuid] = "Сохранённый формат восстановлен." }
+                if restored {
+                    status[device.uuid] = L10n.text(
+                        "Сохранённый формат восстановлен.", "The saved format was restored.")
+                }
             } catch {
                 remove(device, eotf: rule.color.eotf)
-                status[device.uuid] = "Защита выключена. " + error.localizedDescription
+                status[device.uuid] =
+                    L10n.text("Защита выключена. ", "Protection turned off. ") + error.localizedDescription
             }
             return
         }

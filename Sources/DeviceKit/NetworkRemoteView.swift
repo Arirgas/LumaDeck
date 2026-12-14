@@ -1,3 +1,4 @@
+import LumaLanguage
 import SwiftUI
 
 public struct NetworkRemoteView: View {
@@ -23,34 +24,41 @@ public struct NetworkRemoteView: View {
         VStack(alignment: .leading, spacing: 15) {
             GroupBox {
                 VStack(alignment: .leading, spacing: 11) {
-                    Picker("Протокол", selection: $kind) {
+                    Picker(L10n.text("Протокол", "Protocol"), selection: $kind) {
                         ForEach(RemoteProtocol.allCases) { Text($0.rawValue).tag($0) }
                     }
                     Text(kind.description).foregroundStyle(.secondary).font(.callout).fixedSize(
                         horizontal: false, vertical: true)
                     HStack {
-                        TextField("Частный IPv4-адрес", text: $ip)
+                        TextField(L10n.text("Частный IPv4-адрес", "Private IPv4 address"), text: $ip)
                         if kind == .assistant {
-                            TextField("Порт", text: $port).frame(width: 65)
+                            TextField(L10n.text("Порт", "Port"), text: $port).frame(width: 65)
                         }
                         if kind.supportsTLS { Toggle("TLS", isOn: $secure) }
                     }
                     if kind == .assistant {
                         TextField("media_player.living_room", text: $entity)
-                        SecureField("Токен длительного доступа Home Assistant", text: $token)
+                        SecureField(
+                            L10n.text(
+                                "Токен длительного доступа Home Assistant", "Home Assistant long-lived access token"),
+                            text: $token)
                     }
                     if !secure && kind.supportsTLS {
                         Label(
-                            "Без TLS ключи передаются открыто. Используйте только доверенную локальную сеть.",
+                            L10n.text(
+                                "Без TLS ключи передаются открыто. Используйте только доверенную локальную сеть.",
+                                "Without TLS, access tokens are sent in plain text. Use only a trusted local network."),
                             systemImage: "exclamationmark.triangle"
                         ).font(.callout).foregroundStyle(.orange)
                     }
                     if kind != .musicCast {
                         HStack {
-                            Button(kind.socket ? "Подключить" : "Проверить") { start(.check) }
-                                .buttonStyle(.borderedProminent).disabled(ip.isEmpty)
+                            Button(kind.socket ? L10n.text("Подключить", "Connect") : L10n.text("Проверить", "Check")) {
+                                start(.check)
+                            }
+                            .buttonStyle(.borderedProminent).disabled(ip.isEmpty)
                             if !token.isEmpty {
-                                Button("Забыть ключ") { reset() }.buttonStyle(.link)
+                                Button(L10n.text("Забыть ключ", "Forget Token")) { reset() }.buttonStyle(.link)
                             }
                             Spacer()
                             if busy { ProgressView().controlSize(.small) }
@@ -67,7 +75,8 @@ public struct NetworkRemoteView: View {
             } else {
                 GroupBox {
                     VStack(alignment: .leading, spacing: 12) {
-                        Label("Сетевой пульт", systemImage: "appletvremote.gen4").font(.headline)
+                        Label(L10n.text("Сетевой пульт", "Network Remote"), systemImage: "appletvremote.gen4").font(
+                            .headline)
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 110))], spacing: 8) {
                             ForEach(kind.buttons) { command in
                                 Button {
@@ -79,13 +88,17 @@ public struct NetworkRemoteView: View {
                         }
                         if kind == .assistant {
                             if !sources.isEmpty {
-                                Menu("Выбрать вход") {
+                                Menu(L10n.text("Выбрать вход", "Choose Input")) {
                                     ForEach(sources, id: \.self) { source in
                                         Button(source) { start(.source, source: source) }
                                     }
                                 }.fixedSize()
                             } else {
-                                Text("Нажмите «Проверить», чтобы получить доступные входы.").font(.callout)
+                                Text(
+                                    L10n.text(
+                                        "Нажмите «Проверить», чтобы получить доступные входы.",
+                                        "Click Check to see the available inputs.")
+                                ).font(.callout)
                                     .foregroundStyle(
                                         .secondary)
                             }
@@ -94,7 +107,10 @@ public struct NetworkRemoteView: View {
                 }.disabled(ip.isEmpty)
             }
             Text(
-                "Только локальная сеть, без поиска устройств. Ключи хранятся в памяти до смены адреса или закрытия раздела. Набор команд зависит от модели."
+                L10n.text(
+                    "Только локальная сеть, без поиска устройств. Ключи хранятся в памяти до смены адреса или закрытия раздела. Набор команд зависит от модели.",
+                    "Uses only your local network and doesn’t scan for devices. Tokens stay in memory until you change the address or leave this section. Available commands vary by model."
+                )
             )
             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
@@ -109,23 +125,27 @@ public struct NetworkRemoteView: View {
         .onChange(of: token) { _, _ in sources = [] }
         .onDisappear { reset() }
         .alert(
-            "Подтвердите действие", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+            L10n.text("Подтвердите действие", "Confirm Action"),
+            isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
             presenting: pending
         ) { command in
-            Button("Отмена", role: .cancel) {}
-            Button("Отправить") { send(command, source: input) }
+            Button(L10n.text("Отмена", "Cancel"), role: .cancel) {}
+            Button(L10n.text("Отправить", "Send")) { send(command, source: input) }
         } message: { command in
             Text(
-                "\(input.map { "Вход «" + $0 + "»" } ?? title(command)) · \(kind.rawValue) · \(ip)\n\nСвязь или изображение с Mac могут прерваться."
+                L10n.text(
+                    "\(input.map { "Вход «" + $0 + "»" } ?? title(command)) · \(kind.rawValue) · \(ip)\n\nСвязь или изображение с Mac могут прерваться.",
+                    "\(input.map { "Input “" + $0 + "”" } ?? title(command)) · \(kind.rawValue) · \(ip)\n\nYou may lose the connection or the picture from your Mac."
+                )
             )
         }
     }
 
     private func title(_ button: RemoteButton) -> String {
-        if button == .standby && kind == .samsung { return "Питание" }
-        if button == .standby && kind == .musicCast { return "Ожидание" }
-        if button == .wake && kind == .musicCast { return "Включить" }
-        if button == .play && (kind == .roku || kind == .philips) { return "Пуск / пауза" }
+        if button == .standby && kind == .samsung { return L10n.text("Питание", "Power") }
+        if button == .standby && kind == .musicCast { return L10n.text("Ожидание", "Standby") }
+        if button == .wake && kind == .musicCast { return L10n.text("Включить", "Turn On") }
+        if button == .play && (kind == .roku || kind == .philips) { return L10n.text("Пуск / пауза", "Play/Pause") }
         return button.title
     }
 
@@ -157,7 +177,11 @@ public struct NetworkRemoteView: View {
             let address = try RemoteAddress(
                 host: ip, kind: kind, secure: secure, port: port, token: token, entity: entity)
             busy = true
-            status = kind.socket ? "При необходимости подтвердите подключение на телевизоре." : ""
+            status =
+                kind.socket
+                ? L10n.text(
+                    "При необходимости подтвердите подключение на телевизоре.",
+                    "If prompted, confirm the connection on your TV.") : ""
             error = false
             operation = Task { @MainActor in
                 defer { if current == generation { busy = false; operation = nil } }

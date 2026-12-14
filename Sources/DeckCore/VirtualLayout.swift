@@ -1,3 +1,4 @@
+import LumaLanguage
 import Foundation
 
 /// A newly registered CGVirtualDisplay can take a physical screen into
@@ -14,14 +15,20 @@ public enum VirtualLayout {
                 $0.maxX < $1.maxX
             }), rightmost.width > 0
         else {
-            throw DisplayError("Исходный набор дисплеев изменился. Обновите список.")
+            throw DisplayError(
+                L10n.text(
+                    "Исходный набор дисплеев изменился. Обновите список.",
+                    "The set of connected displays has changed. Refresh the list."))
         }
         try Mapping.validate(original, available: keys)
         var plan = original
         var position = Position(CGPoint(x: rightmost.maxX, y: rightmost.minY))
         if let target {
             guard let index = plan.firstIndex(where: { $0.key == target }), plan[index].mirror == nil else {
-                throw DisplayError("Сначала отключите прежний видеоповтор на дисплее назначения.")
+                throw DisplayError(
+                    L10n.text(
+                        "Сначала отключите прежний видеоповтор на дисплее назначения.",
+                        "Turn off mirroring on the destination display first."))
             }
             position = plan[index].origin
             plan[index].mode = nil

@@ -69,6 +69,10 @@ fi
 bundle="$app/Contents/PlugIns/LumaControls.appex"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 cp "$controls/Info.plist" "$bundle/Contents/Info.plist"
+for lang in en ru; do
+    mkdir -p "$bundle/Contents/Resources/$lang.lproj"
+    cp "Resources/$lang.lproj/Localizable.strings" "$bundle/Contents/Resources/$lang.lproj/"
+done
 for key in CFBundleVersion CFBundleShortVersionString; do
     value="$(plutil -extract "$key" raw -o - "$app/Contents/Info.plist")"
     plutil -replace "$key" -string "$value" "$bundle/Contents/Info.plist"

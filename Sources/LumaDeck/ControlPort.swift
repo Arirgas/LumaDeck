@@ -1,3 +1,4 @@
+import LumaLanguage
 import Foundation
 import DeckCore
 import LightKit
@@ -39,7 +40,9 @@ private enum LocalChannel {
             var i = 0
             while i < buf.count {
                 let sent = Darwin.send(fd, buf.baseAddress!.advanced(by: i), buf.count - i, 0)
-                guard sent > 0 else { throw DisplayError("Связь с LumaDeck прервана.") }
+                guard sent > 0 else {
+                    throw DisplayError(L10n.text("Связь с LumaDeck прервана.", "Lost the connection to LumaDeck."))
+                }
                 i += sent
             }
         }
@@ -55,7 +58,7 @@ private enum LocalChannel {
             guard count > 0, data.count + count <= max else { break }
             data.append(contentsOf: bytes.prefix(count))
         }
-        throw DisplayError("Нет ответа от LumaDeck.")
+        throw DisplayError(L10n.text("Нет ответа от LumaDeck.", "LumaDeck didn’t respond."))
     }
 }
 private struct Reply: Codable { let success: Bool; let value: String }
@@ -89,7 +92,9 @@ final class ControlPort {
             else { return }
             let reply: Reply = DispatchQueue.main.sync { [weak deck] in
                 do {
-                    guard let deck else { throw DisplayError("Приложение завершает работу.") }
+                    guard let deck else {
+                        throw DisplayError(L10n.text("Приложение завершает работу.", "LumaDeck is quitting."))
+                    }
                     return Reply(success: true, value: try deck.runCommand(args))
                 } catch { return Reply(success: false, value: error.localizedDescription) }
             }
@@ -105,7 +110,10 @@ final class ControlPort {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         defer { if fd >= 0 { close(fd) } }
         guard fd >= 0, LocalChannel.connectOrBind(fd, server: false), LocalChannel.prepare(fd) else {
-            throw DisplayError("Откройте LumaDeck, чтобы управлять текущим сеансом.")
+            throw DisplayError(
+                L10n.text(
+                    "Откройте LumaDeck, чтобы управлять текущим сеансом.",
+                    "Open LumaDeck to control the current session."))
         }
         try LocalChannel.write(JSONEncoder().encode(args), to: fd)
         let result = try JSONDecoder().decode(Reply.self, from: LocalChannel.read(fd, max: 1024 * 1024))
@@ -116,7 +124,8 @@ final class ControlPort {
 
 extension Deck {
     func runCommand(_ args: [String]) throws -> String {
-        let invalid = DisplayError("Неверные параметры. Вызовите LumaDeck help.")
+        let invalid = DisplayError(
+            L10n.text("Неверные параметры. Вызовите LumaDeck help.", "Invalid arguments. Run LumaDeck help."))
         guard let command = args.first else { throw invalid }
         func json<T: Encodable>(_ value: T) throws -> String {
             String(decoding: try JSONEncoder().encode(value), as: UTF8.self)
@@ -141,9 +150,16 @@ extension Deck {
             return try json(light.settings(s.id))
         }
         guard preferences.allowRemote == true else {
-            throw DisplayError("Изменения через CLI и MCP выключены. Разрешение находится во вкладке «Автоматизация».")
+            throw DisplayError(
+                L10n.text(
+                    "Изменения через CLI и MCP выключены. Разрешение находится во вкладке «Автоматизация».",
+                    "To make changes from the CLI or MCP, allow control from other apps in Automation."))
         }
-        guard !locked else { throw DisplayError("Завершите предыдущую операцию в LumaDeck.") }
+        guard !locked else {
+            throw DisplayError(
+                L10n.text(
+                    "Завершите предыдущую операцию в LumaDeck.", "Finish the current operation in LumaDeck first."))
+        }
         if command == "profile" || command == "virtual" {
             guard args.count == 2, let uuid = UUID(uuidString: args[1]) else { throw invalid }
             message = nil
@@ -152,12 +168,14 @@ extension Deck {
             } else if command == "virtual", let item = studio.savedDisplays.first(where: { $0.id == uuid }) {
                 create(item)
             } else {
-                throw DisplayError("Запись с таким ID не найдена.")
+                throw DisplayError(L10n.text("Запись с таким ID не найдена.", "No item matches that ID."))
             }
         } else {
             guard args.count >= 2, let id = UInt32(args[1]), let s = available.first(where: { $0.id == id }),
                 s.isCurrent
-            else { throw DisplayError("Укажите ID активного дисплея.") }
+            else {
+                throw DisplayError(L10n.text("Укажите ID активного дисплея.", "Enter the ID of an active display."))
+            }
             let value = args.count == 3 ? Double(args[2]) : nil
             message = nil
             switch command {
@@ -166,26 +184,32 @@ extension Deck {
                 guard args.count == 3, ["on", "off"].contains(args[2]) else { throw invalid }
                 let enabled = args[2] == "on"
                 if command == "hdr" {
-                    guard s.hdr >= 0 else { throw DisplayError("HDR недоступен.") }
+                    guard s.hdr >= 0 else { throw DisplayError(L10n.text("HDR недоступен.", "HDR is unavailable.")) }
                     changeHDR(s, to: enabled)
                 } else {
                     let ok =
                         command == "night"
                         ? light.setNightShift(enabled)
                         : command == "tone" ? light.setTrueTone(enabled) : light.setAutoBrightness(enabled, for: id)
-                    guard ok else { throw DisplayError("Режим недоступен.") }
+                    guard ok else {
+                        throw DisplayError(L10n.text("Эта настройка недоступна.", "This setting is unavailable."))
+                    }
                 }
             case "preset":
                 guard args.count == 3, let index = Int(args[2]), s.presets[index] != nil else { throw invalid }
                 changePreset(s, index: index)
             case "nits":
                 guard let value, let bounds = light.nitsRange(id), bounds.contains(value) else {
-                    throw DisplayError("Значение яркости в нитах недоступно.")
+                    throw DisplayError(
+                        L10n.text("Значение яркости в нитах недоступно.", "Brightness in nits is unavailable."))
                 }
                 adjustNits(value, s)
             case "mode":
                 guard args.count == 3, let mode = s.modes.first(where: { $0.id == args[2] }) else {
-                    throw DisplayError("Скопируйте идентификатор режима из modes ID --json.")
+                    throw DisplayError(
+                        L10n.text(
+                            "Скопируйте идентификатор режима из modes ID --json.",
+                            "Copy the mode ID from modes ID --json."))
                 }
                 useMode(mode, screen: s)
             default:
@@ -202,13 +226,17 @@ extension Deck {
                 guard let (path, range, divisor) = parameters[command], let value, range.contains(value) else {
                     throw invalid
                 }
-                if command == "boost", !light.supportsBoost(id) { throw DisplayError("XDR недоступен.") }
+                if command == "boost", !light.supportsBoost(id) {
+                    throw DisplayError(L10n.text("XDR недоступен.", "XDR is unavailable."))
+                }
                 adjust(value / divisor, path, s)
                 if let error = light.notice(id) { throw DisplayError(error) }
             }
         }
         if let message { throw DisplayError(message) }
-        logEvent("Внешняя команда · " + command)
-        return locked ? "Подтвердите изменение в LumaDeck." : "Выполнено"
+        logEvent(L10n.text("Внешняя команда · ", "External command · ") + command)
+        return locked
+            ? L10n.text("Подтвердите изменение в LumaDeck.", "Confirm the change in LumaDeck.")
+            : L10n.text("Выполнено", "Done")
     }
 }

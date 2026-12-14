@@ -1,3 +1,4 @@
+import LumaLanguage
 import CoreGraphics
 import Foundation
 import simd
@@ -6,12 +7,29 @@ enum GradeError: LocalizedError {
     case invalidCube, invalidProfile, unavailable, changed, restore, failed
     var errorDescription: String? {
         switch self {
-        case .invalidCube: return "Нужен файл .cube в UTF-8 до 24 МБ с одной таблицей 3D от 2 до 65 узлов на ось."
-        case .invalidProfile: return "ColorSync не подтвердил преобразование ICC. Экран не изменён."
-        case .unavailable: return "Не удалось определить исходный профиль. Изменения не применены."
-        case .changed: return "Профиль сменился вне LumaDeck. Текущий выбор сохранён."
-        case .restore: return "Не удалось вернуть профиль. Выберите прежний профиль в настройках монитора."
-        case .failed: return "macOS не приняла профиль для этого дисплея."
+        case .invalidCube:
+            return L10n.text(
+                "Нужен файл .cube в UTF-8 до 24 МБ с одной таблицей 3D от 2 до 65 узлов на ось.",
+                "Choose a UTF-8 .cube file up to 24 MB containing one 3D LUT with 2 to 65 points per axis.")
+        case .invalidProfile:
+            return L10n.text(
+                "ColorSync не подтвердил преобразование ICC. Экран не изменён.",
+                "ColorSync couldn’t verify the ICC transform. The display is unchanged.")
+        case .unavailable:
+            return L10n.text(
+                "Не удалось определить исходный профиль. Изменения не применены.",
+                "Couldn’t identify the original profile. No changes were applied.")
+        case .changed:
+            return L10n.text(
+                "Профиль сменился вне LumaDeck. Текущий выбор сохранён.",
+                "The profile changed outside LumaDeck. Your current selection was kept.")
+        case .restore:
+            return L10n.text(
+                "Не удалось вернуть профиль. Выберите прежний профиль в настройках монитора.",
+                "Couldn’t restore the profile. Select your previous profile in Displays settings.")
+        case .failed:
+            return L10n.text(
+                "macOS не приняла профиль для этого дисплея.", "macOS rejected this profile for the selected display.")
         }
     }
 }

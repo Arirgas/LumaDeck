@@ -1,3 +1,4 @@
+import LumaLanguage
 import AudioToolbox
 import CoreAudio
 import SwiftUI
@@ -114,7 +115,7 @@ struct SoundOutput: Identifiable, Equatable {
                     .readWord() != 1
             else { return nil }
             let name = AudioProperty(id, kAudioObjectPropertyName, scope: kAudioObjectPropertyScopeGlobal).name()
-            return Self(id: id, name: name ?? "Аудиовыход \(id)")
+            return Self(id: id, name: name ?? L10n.text("Аудиовыход \(id)", "Audio Output \(id)"))
         }
         .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
@@ -195,7 +196,9 @@ final class SystemAudio: ObservableObject {
             guard let self, self.visible else { return }
             if let requested {
                 self.refresh()
-                if self.current != requested { self.error = "macOS не переключила аудиовыход." }
+                if self.current != requested {
+                    self.error = L10n.text("macOS не переключила аудиовыход.", "macOS couldn’t switch audio outputs.")
+                }
             } else {
                 self.refreshLevels()
             }
@@ -229,7 +232,9 @@ final class SystemAudio: ObservableObject {
     }
 
     private func fail() {
-        error = "Не удалось изменить настройку. Проверьте подключение аудиоустройства."
+        error = L10n.text(
+            "Не удалось изменить настройку. Проверьте подключение аудиоустройства.",
+            "Couldn’t change the setting. Check the audio device’s connection.")
         refresh()
     }
 }
@@ -244,8 +249,13 @@ public struct SystemAudioView: View {
         GroupBox {
             VStack(alignment: .leading, spacing: 11) {
                 HStack {
-                    Picker("Выход звука", selection: Binding(get: { audio.current }, set: { audio.choose($0) })) {
-                        if audio.current == 0 { Text("Нет доступного выхода").tag(AudioObjectID(0)) }
+                    Picker(
+                        L10n.text("Выход звука", "Audio output"),
+                        selection: Binding(get: { audio.current }, set: { audio.choose($0) })
+                    ) {
+                        if audio.current == 0 {
+                            Text(L10n.text("Нет доступного выхода", "No output available")).tag(AudioObjectID(0))
+                        }
                         ForEach(audio.devices) { device in
                             Text(device.name).tag(device.id)
                         }
@@ -256,36 +266,49 @@ public struct SystemAudioView: View {
                     } label: {
                         Image(systemName: "arrow.clockwise")
                     }
-                    .help("Обновить список аудиоустройств")
+                    .help(L10n.text("Обновить список аудиоустройств", "Refresh the list of audio devices"))
                     .buttonStyle(.borderless)
                 }
                 if let level = audio.volume {
                     HStack(spacing: 10) {
-                        Text("Громкость")
+                        Text(L10n.text("Громкость", "Volume"))
                         Slider(value: Binding(get: { audio.volume ?? level }, set: { audio.setVolume($0) }), in: 0...1)
-                            .accessibilityLabel("Громкость macOS")
-                        Text("\(Int((level * 100).rounded())) %").monospacedDigit()
+                            .accessibilityLabel(L10n.text("Громкость macOS", "macOS volume"))
+                        Text(L10n.text("\(Int((level * 100).rounded())) %", "\(Int((level * 100).rounded()))%"))
+                            .monospacedDigit()
                             .foregroundStyle(.secondary).frame(width: 50, alignment: .trailing)
                     }
                 } else if audio.current != 0 {
-                    Text("Этот выход не поддерживает регулировку громкости в macOS. Попробуйте программную громкость ниже или пульт телевизора.")
-                        .font(.callout).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(
+                        L10n.text(
+                            "Этот выход не поддерживает регулировку громкости в macOS. Попробуйте программную громкость ниже или пульт телевизора.",
+                            "macOS can’t adjust the volume of this output. Try Software Volume below or use your TV remote."
+                        )
+                    )
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
                 if let muted = audio.muted {
-                    Toggle("Выключить звук", isOn: Binding(get: { audio.muted ?? muted }, set: { audio.setMute($0) }))
+                    Toggle(
+                        L10n.text("Выключить звук", "Mute"),
+                        isOn: Binding(get: { audio.muted ?? muted }, set: { audio.setMute($0) }))
                 }
                 if let error = audio.error {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.orange).font(.callout)
                 }
-                Text("Выход по умолчанию для приложений на Mac. Выбор действует независимо от выбранного дисплея.")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(
+                    L10n.text(
+                        "Выход по умолчанию для приложений на Mac. Выбор действует независимо от выбранного дисплея.",
+                        "This is the default output for apps on your Mac. It doesn’t depend on which display you select."
+                    )
+                )
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(9)
         } label: {
-            Label("Звук macOS", systemImage: "speaker.wave.2").font(.headline)
+            Label(L10n.text("Звук macOS", "macOS Audio"), systemImage: "speaker.wave.2").font(.headline)
         }
         .onAppear { audio.start() }
         .onDisappear { audio.stop() }

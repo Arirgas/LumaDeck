@@ -1,3 +1,4 @@
+import LumaLanguage
 import XCTest
 @testable import DeckCore
 
@@ -26,7 +27,7 @@ final class DeckCoreTests: XCTestCase {
         XCTAssertNotEqual(original.id, new.id)
         XCTAssertFalse(original.equivalent(to: .init(size: low, hz: 59.94, systemID: 3)))
         XCTAssertFalse(original.equivalent(to: .init(size: retina, hz: 60, systemID: 3)))
-        XCTAssertEqual(Mode(size: retina, hz: 0, systemID: 0).frequency, "Авто")
+        XCTAssertEqual(Mode(size: retina, hz: 0, systemID: 0).frequency, L10n.text("Авто", "Auto"))
     }
 
     func testDistinguishSizes() {

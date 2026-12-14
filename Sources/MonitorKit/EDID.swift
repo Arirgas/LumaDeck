@@ -1,3 +1,4 @@
+import LumaLanguage
 import Foundation
 import CoreGraphics
 
@@ -64,7 +65,7 @@ struct EDID {
             return (1...26).contains(code) ? String(UnicodeScalar(code + 64)!) : "?"
         }.joined()
         version = "\(b[18]).\(b[19])"
-        dimensions = b[21] > 0 && b[22] > 0 ? "\(b[21]) × \(b[22]) см" : nil
+        dimensions = b[21] > 0 && b[22] > 0 ? L10n.text("\(b[21]) × \(b[22]) см", "\(b[21]) × \(b[22]) cm") : nil
         var modelName: String?
         var serialName: String?
         var first: String?
@@ -94,7 +95,7 @@ struct EDID {
             let block = Array(b[start..<(start + 128)])
             guard block.reduce(UInt8(0), &+) == 0 else { complete = false; continue }
             guard block[0] == 2, block[1] >= 3 else { continue }
-            if block[3] & 0x40 != 0 { flags.append("Аудио") }
+            if block[3] & 0x40 != 0 { flags.append(L10n.text("Аудио", "Audio")) }
             if block[3] & 0x20 != 0 { flags.append("YCbCr 4:4:4") }
             if block[3] & 0x10 != 0 { flags.append("YCbCr 4:2:2") }
             let end = Int(block[2])

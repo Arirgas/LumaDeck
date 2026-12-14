@@ -1,3 +1,4 @@
+import LumaLanguage
 import AppKit
 import XCTest
 @testable import MonitorKit
@@ -128,7 +129,7 @@ final class OverridesTests: XCTestCase {
         XCTAssertEqual(data[149], 0)
         XCTAssertEqual(data[130], original[130] - 6)
         XCTAssertEqual(data[128 + Int(data[130])], 0x55)
-        XCTAssertEqual(EDID(data: data)?.features, ["Аудио"])
+        XCTAssertEqual(EDID(data: data)?.features, [L10n.text("Аудио", "Audio")])
         XCTAssertThrowsError(try EDIDEditor.edited(original, constraints: .init(name: "more-than-13-symbols")))
     }
 
@@ -145,7 +146,7 @@ final class OverridesTests: XCTestCase {
         let output = try XCTUnwrap(SignalInfo(timing: source))
         XCTAssertEqual(output.width, 3840)
         XCTAssertEqual(output.hz, 120)
-        XCTAssertEqual(output.formats, ["RGB · 10 бит · полный · PQ"])
+        XCTAssertEqual(output.formats, [L10n.text("RGB · 10 бит · полный · PQ", "RGB · 10-bit · full range · PQ")])
     }
 }
 

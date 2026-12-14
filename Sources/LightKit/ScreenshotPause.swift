@@ -1,3 +1,4 @@
+import LumaLanguage
 import AppKit
 import Combine
 import SwiftUI
@@ -103,14 +104,20 @@ extension EffectPanel {
 struct ScreenshotOptions: View {
     @ObservedObject private var observer = ScreenshotPause.shared
     var body: some View {
-        Toggle("Скрывать слои при системном снимке экрана", isOn: $observer.enabled)
-            .toggleStyle(.switch).controlSize(.small)
+        Toggle(
+            L10n.text("Скрывать слои при системном снимке экрана", "Hide overlays during macOS screenshots"),
+            isOn: $observer.enabled
+        )
+        .toggleStyle(.switch).controlSize(.small)
         if observer.enabled {
-            Picker("Проверок в секунду", selection: $observer.checks) {
+            Picker(L10n.text("Проверок в секунду", "Checks per second"), selection: $observer.checks) {
                 ForEach(ScreenshotPause.rates, id: \.self) { Text("\($0)").tag($0) }
             }.pickerStyle(.segmented)
             Text(
-                "При выборе окна или области подождите, пока исчезнут затемнение и фильтры. Мгновенный снимок может их захватить. Настройка действует на всех экранах."
+                L10n.text(
+                    "При выборе окна или области подождите, пока исчезнут затемнение и фильтры. Мгновенный снимок может их захватить. Настройка действует на всех экранах.",
+                    "When capturing a window or selection, wait for dimming and filters to disappear. Instant screenshots may include them. This setting applies to all displays."
+                )
             )
             .fixedSize(horizontal: false, vertical: true).foregroundStyle(.secondary).font(.callout)
         }

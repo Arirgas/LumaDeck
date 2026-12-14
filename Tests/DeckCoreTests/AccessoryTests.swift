@@ -1,3 +1,4 @@
+import LumaLanguage
 import XCTest
 @testable import DeckCore
 
@@ -33,8 +34,11 @@ final class AccessoryTests: XCTestCase {
         let value = try await item.perform(value: 0, display: 17, reading: true, access: OutboundPolicy(offline: false))
         XCTAssertEqual(value, 17)
         try "printf 20".write(to: url, atomically: true, encoding: .utf8)
-        do { _ = try await item.perform(value: 0, display: 1, reading: true, access: OutboundPolicy(offline: false)); XCTFail() } catch {
-            XCTAssertTrue(error.localizedDescription.contains("изменился"))
+        do {
+            _ = try await item.perform(value: 0, display: 1, reading: true, access: OutboundPolicy(offline: false));
+            XCTFail()
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains(L10n.text("изменился", "has changed")))
         }
     }
 }

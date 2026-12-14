@@ -33,7 +33,7 @@ OSStatus LDAudioDestroy(LDAudioEngine * _Nonnull engine);
 
 // AudioDeviceStart is reachable only through this explicit, opt-in operation.
 OSStatus LDAudioInspect(AudioDeviceID * _Nonnull output, double * _Nonnull sampleRate);
-OSStatus LDAudioStart(LDAudioEngine * _Nonnull engine, AudioDeviceID output);
+OSStatus LDAudioStart(LDAudioEngine * _Nonnull engine, AudioDeviceID output, bool english);
 void LDAudioCancelStart(LDAudioEngine * _Nonnull engine);
 OSStatus LDAudioCheck(LDAudioEngine * _Nonnull engine);
 float LDAudioPeak(LDAudioEngine * _Nonnull engine);

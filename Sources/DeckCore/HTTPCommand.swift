@@ -1,3 +1,4 @@
+import LumaLanguage
 import Darwin
 import Foundation
 import Security
@@ -11,15 +12,21 @@ public struct HTTPCommand: Equatable, Sendable {
 
         public var errorDescription: String? {
             switch self {
-            case .malformed: return "Проверьте заголовки и формат JSON."
-            case .unauthenticated: return "Требуется токен текущего сеанса."
-            case .denied: return "Доступ запрещён."
-            case .notFound: return "Используйте POST /v1/command."
-            case .timeout: return "Истекло время приёма запроса."
-            case .tooLarge: return "Превышен допустимый размер данных."
-            case .unsupported: return "Требуется Content-Type application/json."
-            case .invalid: return "Проверьте имя команды и аргументы. Для справки введите help."
-            case .unavailable: return "Локальный сервер недоступен."
+            case .malformed:
+                return L10n.text("Проверьте заголовки и формат JSON.", "Check the request headers and JSON format.")
+            case .unauthenticated:
+                return L10n.text("Требуется токен текущего сеанса.", "Enter the token for the current session.")
+            case .denied: return L10n.text("Доступ запрещён.", "Access denied.")
+            case .notFound: return L10n.text("Используйте POST /v1/command.", "Use POST /v1/command.")
+            case .timeout: return L10n.text("Истекло время приёма запроса.", "The request timed out.")
+            case .tooLarge: return L10n.text("Превышен допустимый размер данных.", "The request is too large.")
+            case .unsupported:
+                return L10n.text("Требуется Content-Type application/json.", "Set Content-Type to application/json.")
+            case .invalid:
+                return L10n.text(
+                    "Проверьте имя команды и аргументы. Для справки введите help.",
+                    "Check the command name and arguments. Type help for a list of commands.")
+            case .unavailable: return L10n.text("Локальный сервер недоступен.", "The local server is unavailable.")
             }
         }
     }
@@ -149,7 +156,9 @@ public struct HTTPCommand: Equatable, Sendable {
     }
 
     static func response(status: Int, text: String, rawJSON: Bool = false) -> Data {
-        guard text.utf8.count <= 512 * 1024 else { return response(status: 413, text: "Ответ слишком большой.") }
+        guard text.utf8.count <= 512 * 1024 else {
+            return response(status: 413, text: L10n.text("Ответ слишком большой.", "The response is too large."))
+        }
         let content: [String: Any]
         if status == 200 {
             let value: Any = rawJSON ? (try? JSONSerialization.jsonObject(with: Data(text.utf8))) ?? text : text

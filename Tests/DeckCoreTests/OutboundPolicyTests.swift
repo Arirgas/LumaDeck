@@ -1,3 +1,4 @@
+import LumaLanguage
 import Foundation
 import XCTest
 @testable import DeckCore
@@ -28,7 +29,8 @@ final class OutboundPolicyTests: XCTestCase {
         for host in ["127.0.0.1", "localhost", "LOCALHOST", "[::1]"] {
             let url = try XCTUnwrap(URL(string: "http://\(host):8999/status?color=warm"))
             let loopback = try XCTUnwrap(OutboundPolicy.loopback(url))
-            XCTAssertEqual(loopback.absoluteString, "http://\(host == "[::1]" ? host : "127.0.0.1"):8999/status?color=warm")
+            XCTAssertEqual(
+                loopback.absoluteString, "http://\(host == "[::1]" ? host : "127.0.0.1"):8999/status?color=warm")
         }
         for host in [
             "localhost.invalid", "127.0.0.1.invalid", "127.1", "127.0.0.2", "0.0.0.0", "127.0.0.1@invalid",
@@ -55,7 +57,7 @@ final class OutboundPolicyTests: XCTestCase {
                 _ = try await item.perform(value: 0, display: 17, reading: true)
                 XCTFail("Expected denial")
             } catch {
-                XCTAssertTrue(error.localizedDescription.contains("Автономный режим"))
+                XCTAssertTrue(error.localizedDescription.contains(L10n.text("Автономный режим", "Offline mode")))
             }
         }
     }

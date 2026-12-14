@@ -7,11 +7,11 @@ import Foundation
 enum LumaDestination: String, AppEnum {
     case overview, modes, light, monitor, layout, studio, profiles, remote, sound, overrides, automation, settings
 
-    static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Раздел LumaDeck")
+    static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "LumaDeck Section")
     static let caseDisplayRepresentations: [Self: DisplayRepresentation] = [
-        .overview: "Обзор", .modes: "Разрешение", .light: "Свет и цвет", .monitor: "Монитор",
-        .layout: "Расстановка", .studio: "Студия", .profiles: "Профили", .remote: "Пульт ТВ",
-        .sound: "Звук", .overrides: "Параметры EDID", .automation: "Автоматизация", .settings: "Настройки",
+        .overview: "Overview", .modes: "Resolution", .light: "Brightness & Color", .monitor: "Monitor",
+        .layout: "Arrangement", .studio: "Studio", .profiles: "Profiles", .remote: "TV Remote",
+        .sound: "Audio", .overrides: "EDID & Signal", .automation: "Automation", .settings: "Settings",
     ]
 }
 
@@ -22,10 +22,10 @@ private struct LumaActionError: LocalizedError {
 }
 
 struct OpenLumaSection: OpenIntent {
-    static let title: LocalizedStringResource = "Открыть раздел LumaDeck"
-    static let description = IntentDescription("Показывает выбранную страницу управления дисплеями.")
+    static let title: LocalizedStringResource = "Open LumaDeck Section"
+    static let description = IntentDescription("Open a specific section of LumaDeck.")
 
-    @Parameter(title: "Раздел", default: .overview) var target: LumaDestination
+    @Parameter(title: "Section", default: .overview) var target: LumaDestination
 
     init() {}
     init(_ destination: LumaDestination) {
@@ -38,7 +38,7 @@ struct OpenLumaSection: OpenIntent {
             // Normally OpenIntent is dispatched to the app. If macOS runs it in
             // the extension instead, pass a navigation-only URL to Launch Services.
             guard let url = URL(string: "lumadeck://" + target.rawValue), NSWorkspace.shared.open(url) else {
-                throw LumaActionError("Не удалось открыть LumaDeck.")
+                throw LumaActionError(String(localized: "Couldn’t open LumaDeck."))
             }
         #else
             let deck = try await IntentHost.current()
@@ -79,12 +79,14 @@ struct OpenLumaSection: OpenIntent {
                 if let deck = AppDelegate.currentDeck { return deck }
                 try await Task.sleep(for: .milliseconds(50))
             }
-            throw LumaActionError("LumaDeck не успел запуститься. Повторите команду.")
+            throw LumaActionError(String(localized: "LumaDeck is still starting. Try running the shortcut again."))
         }
 
         static func ready() async throws -> Deck {
             let deck = try await current()
-            guard !deck.locked else { throw LumaActionError("Завершите подтверждение настроек экрана.") }
+            guard !deck.locked else {
+                throw LumaActionError(String(localized: "Confirm or revert your display changes first."))
+            }
             deck.refresh()
             return deck
         }
@@ -94,14 +96,14 @@ struct OpenLumaSection: OpenIntent {
                 screen.isCurrent && (item.map { $0.id == screen.key } ?? screen.main)
             }
             guard matches.count == 1, let screen = matches.first else {
-                throw LumaActionError("Экран отключён или не удалось однозначно определить его.")
+                throw LumaActionError(String(localized: "The display is disconnected or can’t be identified."))
             }
             return screen
         }
     }
 
     struct LumaDisplayOption: AppEntity {
-        static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Дисплей LumaDeck")
+        static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "LumaDeck Display")
         static let defaultQuery = LumaDisplaysQuery()
         let id: String
         let name: String
@@ -126,11 +128,11 @@ struct OpenLumaSection: OpenIntent {
     }
 
     struct LumaReadBrightness: AppIntent {
-        static let title: LocalizedStringResource = "Узнать яркость дисплея"
+        static let title: LocalizedStringResource = "Get Display Brightness"
         static let description = IntentDescription(
-            "Возвращает процент яркости панели или программный уровень LumaDeck. Без выбора используется основной экран."
+            "Get the current brightness as a percentage. LumaDeck uses the software level when hardware brightness is unavailable. Leave Display blank to use the main display."
         )
-        @Parameter(title: "Дисплей") var display: LumaDisplayOption?
+        @Parameter(title: "Display") var display: LumaDisplayOption?
 
         @MainActor
         func perform() async throws -> some IntentResult & ReturnsValue<Int> {
@@ -141,16 +143,18 @@ struct OpenLumaSection: OpenIntent {
     }
 
     struct LumaWriteBrightness: AppIntent {
-        static let title: LocalizedStringResource = "Установить яркость дисплея"
+        static let title: LocalizedStringResource = "Set Display Brightness"
         static let description = IntentDescription(
-            "Меняет уровень выбранного экрана в процентах. Без выбора используется основной экран. Если панель не поддерживает управление, LumaDeck использует программное затемнение."
+            "Set brightness as a percentage. LumaDeck uses software dimming on displays without hardware brightness controls. Leave Display blank to use the main display."
         )
-        @Parameter(title: "Дисплей") var display: LumaDisplayOption?
-        @Parameter(title: "Яркость, %", inclusiveRange: (1, 100)) var percent: Int
+        @Parameter(title: "Display") var display: LumaDisplayOption?
+        @Parameter(title: "Brightness (%)", inclusiveRange: (1, 100)) var percent: Int
 
         @MainActor
         func perform() async throws -> some IntentResult {
-            guard (1...100).contains(percent) else { throw LumaActionError("Введите процент от 1 до 100.") }
+            guard (1...100).contains(percent) else {
+                throw LumaActionError(String(localized: "Enter a brightness between 1% and 100%."))
+            }
             let deck = try await IntentHost.ready()
             let screen = try IntentHost.selected(display, in: deck)
             deck.light.setBrightness(Double(percent) / 100, for: screen.id)
@@ -160,17 +164,17 @@ struct OpenLumaSection: OpenIntent {
     }
 
     struct LumaSetTemperature: AppIntent {
-        static let title: LocalizedStringResource = "Изменить цветовую температуру"
+        static let title: LocalizedStringResource = "Set Color Temperature"
         static let description = IntentDescription(
-            "Настраивает баланс белого на выбранном или основном дисплее. Изменение действует до сброса или выхода из приложения."
+            "Adjust the white point on a display until you reset it or quit LumaDeck. Leave Display blank to use the main display."
         )
-        @Parameter(title: "Дисплей") var display: LumaDisplayOption?
-        @Parameter(title: "Температура, К", inclusiveRange: (2500, 9000)) var kelvin: Int
+        @Parameter(title: "Display") var display: LumaDisplayOption?
+        @Parameter(title: "Temperature (K)", inclusiveRange: (2500, 9000)) var kelvin: Int
 
         @MainActor
         func perform() async throws -> some IntentResult {
             guard (2500...9000).contains(kelvin) else {
-                throw LumaActionError("Укажите температуру от 2500 до 9000 К.")
+                throw LumaActionError(String(localized: "Enter a temperature between 2,500 and 9,000 K."))
             }
             let deck = try await IntentHost.ready()
             let screen = try IntentHost.selected(display, in: deck)
@@ -183,10 +187,11 @@ struct OpenLumaSection: OpenIntent {
     }
 
     struct LumaClearAdjustments: AppIntent {
-        static let title: LocalizedStringResource = "Сбросить эффекты дисплея"
+        static let title: LocalizedStringResource = "Reset Display Adjustments"
         static let description = IntentDescription(
-            "Возвращает обычные цвета и отключает программное затемнение и усиление на выбранном или основном дисплее.")
-        @Parameter(title: "Дисплей") var display: LumaDisplayOption?
+            "Restore the original colors and turn off software dimming and brightness boost. Leave Display blank to use the main display."
+        )
+        @Parameter(title: "Display") var display: LumaDisplayOption?
 
         @MainActor
         func perform() async throws -> some IntentResult {
@@ -195,14 +200,15 @@ struct OpenLumaSection: OpenIntent {
             deck.light.reset(screen.id)
             if let message = deck.light.notice(screen.id) { throw LumaActionError(message) }
             guard !deck.light.hasTemporaryProfile(screen.id) else {
-                throw LumaActionError("Не удалось восстановить профиль. Откройте раздел «Свет и цвет».")
+                throw LumaActionError(
+                    String(localized: "Couldn’t restore the color profile. Open Brightness & Color in LumaDeck."))
             }
             return .result()
         }
     }
 
     struct LumaSavedProfile: AppEntity {
-        static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Профиль LumaDeck")
+        static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "LumaDeck Profile")
         static let defaultQuery = LumaProfilesQuery()
         let id: UUID
         let name: String
@@ -234,21 +240,24 @@ struct OpenLumaSection: OpenIntent {
     }
 
     struct LumaApplyProfile: AppIntent {
-        static let title: LocalizedStringResource = "Применить профиль LumaDeck"
+        static let title: LocalizedStringResource = "Apply LumaDeck Profile"
         static let description = IntentDescription(
-            "Возвращает настройки изображения на подключённых дисплеях. При изменении разрешения или расположения нужно подтвердить выбор в LumaDeck."
+            "Restore picture settings on connected displays. Changes to resolution or arrangement require confirmation in LumaDeck."
         )
-        @Parameter(title: "Профиль") var profile: LumaSavedProfile
-        @Parameter(title: "Применить расположение и разрешение", default: false) var layout: Bool
+        @Parameter(title: "Profile") var profile: LumaSavedProfile
+        @Parameter(title: "Restore Layout and Resolution", default: false) var layout: Bool
 
         @MainActor
         func perform() async throws -> some IntentResult & ReturnsValue<String> {
             let deck = try await IntentHost.ready()
             guard let scene = deck.preferences.profiles.first(where: { $0.id == profile.id }) else {
-                throw LumaActionError("Профиль удалён. Выберите другой профиль в команде.")
+                throw LumaActionError(
+                    String(localized: "This profile was deleted. Choose a different one in the shortcut."))
             }
             let matches = deck.available.filter { $0.isCurrent && scene.light[$0.key] != nil }
-            guard !matches.isEmpty else { throw LumaActionError("Дисплеи этого профиля не подключены.") }
+            guard !matches.isEmpty else {
+                throw LumaActionError(String(localized: "None of the displays in this profile are connected."))
+            }
             deck.message = nil
             if layout {
                 deck.open(.profiles)
@@ -257,7 +266,7 @@ struct OpenLumaSection: OpenIntent {
                 deck.applyLight(scene)
             }
             if let message = deck.message { throw LumaActionError(message) }
-            if deck.locked { return .result(value: "Подтвердите изменения в LumaDeck.") }
+            if deck.locked { return .result(value: String(localized: "Confirm the changes in LumaDeck.")) }
             if let error = matches.compactMap({ deck.light.notice($0.id) }).first { throw LumaActionError(error) }
             return .result(value: scene.name)
         }
@@ -267,13 +276,13 @@ struct OpenLumaSection: OpenIntent {
         static var appShortcuts: [AppShortcut] {
             AppShortcut(
                 intent: OpenLumaSection(),
-                phrases: ["Открыть \(.applicationName)"],
-                shortTitle: "Открыть дисплеи", systemImageName: "display"
+                phrases: ["Open \(.applicationName)"],
+                shortTitle: "Open Display Controls", systemImageName: "display"
             )
             AppShortcut(
                 intent: LumaReadBrightness(),
-                phrases: ["Узнать яркость в \(.applicationName)"],
-                shortTitle: "Узнать яркость", systemImageName: "sun.max"
+                phrases: ["Get display brightness with \(.applicationName)"],
+                shortTitle: "Get Brightness", systemImageName: "sun.max"
             )
         }
     }

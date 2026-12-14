@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import ScreenCaptureKit
 import VirtualBridge
+import LumaLanguage
 
 struct VirtualPanel: Identifiable {
     let name: String
@@ -109,7 +110,7 @@ public final class StudioController: NSObject, ObservableObject {
         let screens = NSScreen.screens
         return devices.prefix(Int(count)).compactMap { id in
             guard !virtualDisplayIDs.contains(id), let identity = DisplayKey.resolve(id) else { return nil }
-            let name = screens.first { $0.studioID == id }?.localizedName ?? "Дисплей \(id)"
+            let name = screens.first { $0.studioID == id }?.localizedName ?? L10n.text("Дисплей \(id)", "Display \(id)")
             let size = CGDisplayBounds(id).size
             return LinkTarget(id: id, key: DisplayKey(identity: identity, label: name), size: size)
         }
@@ -169,35 +170,46 @@ public final class StudioController: NSObject, ObservableObject {
             ?? VirtualConfiguration(
                 width: width, height: height, refresh: refresh, retina: retina, hdr: false, name: "")
         guard setup.width == width, setup.height == height, setup.refresh == refresh, setup.retina == retina else {
-            throw StudioError("Параметры экрана не совпадают с выбранным шаблоном.")
+            throw StudioError(
+                L10n.text(
+                    "Параметры экрана не совпадают с выбранным шаблоном.",
+                    "The display settings don’t match the selected preset."))
         }
         _ = try setup.validatedMode()
         let target = linked(setup)
         if let link = setup.options?.link {
             if link.rule == .absent && target != nil {
-                throw StudioError("Для этого режима связанный экран должен быть отключён.")
+                throw StudioError(
+                    L10n.text(
+                        "Для этого режима связанный экран должен быть отключён.",
+                        "Disconnect the linked display to use this mode."))
             }
             if target == nil
                 && (link.rule == .present || link.presentation != .desktop || link.matchAspect
                     || link.orientationOnly == true)
             {
                 throw StudioError(
-                    "Подключите связанный дисплей «\(link.display.label)» и убедитесь, что macOS распознала его.")
+                    L10n.text(
+                        "Подключите связанный дисплей «\(link.display.label)» и убедитесь, что macOS распознала его.",
+                        "Connect “\(link.display.label)” and make sure macOS recognizes it."))
             }
         }
         let advertised = try setup.modes(matching: target?.size)
-        guard let mode = advertised.first else { throw StudioError("Не задано ни одного режима.") }
+        guard let mode = advertised.first else {
+            throw StudioError(L10n.text("Не задано ни одного режима.", "No display modes are available."))
+        }
         let extras = advertised.dropFirst().map {
             [NSNumber(value: $0.width), NSNumber(value: $0.height), NSNumber(value: $0.refresh)]
         }
         guard !panels.contains(where: { $0.configuration.serial == setup.serial }) else {
-            throw StudioError("Виртуальный экран уже подключён.")
+            throw StudioError(
+                L10n.text("Виртуальный экран уже подключён.", "This virtual display is already connected."))
         }
         let name = setup.name.isEmpty ? "LumaDeck \(nextNumber)" : setup.name
         let display = try LDVirtualPanel(
             name: name, width: UInt32(mode.width), height: UInt32(mode.height),
             refresh: mode.refresh, retina: mode.retina, hdr: setup.hdr, serial: setup.serial,
-            additionalModes: extras, diagonal: setup.options?.diagonal ?? 0)
+            additionalModes: extras, diagonal: setup.options?.diagonal ?? 0, english: L10n.isEnglish)
         nextNumber += 1
         registrations[display.displayID] = display
         panels.append(VirtualPanel(name: name, configuration: setup, id: display.displayID))
@@ -207,23 +219,33 @@ public final class StudioController: NSObject, ObservableObject {
     /// Called by the host inside its preview/rollback transaction.
     public func validateVirtualDisplay(_ id: CGDirectDisplayID) throws {
         guard let item = panels.first(where: { $0.id == id }), registrations[id] != nil else {
-            throw StudioError("Виртуальный экран уже отключён.")
+            throw StudioError(
+                L10n.text("Виртуальный экран уже отключён.", "This virtual display is already disconnected."))
         }
         if item.configuration.hdr {
             guard let screen = NSScreen.screens.first(where: { $0.studioID == id }),
                 screen.maximumPotentialExtendedDynamicRangeColorComponentValue > 1
             else {
-                throw StudioError("macOS не подтвердила HDR виртуального дисплея. Попробуйте создать обычный экран.")
+                throw StudioError(
+                    L10n.text(
+                        "macOS не подтвердила HDR виртуального дисплея. Попробуйте создать обычный экран.",
+                        "macOS couldn’t enable HDR on the virtual display. Try creating it with HDR turned off."))
             }
         }
         guard let link = item.configuration.options?.link, link.presentation != .desktop else { return }
         guard let target = linked(item.configuration) else {
-            throw StudioError("Связанный дисплей отключён. Повторите подключение.")
+            throw StudioError(
+                L10n.text(
+                    "Связанный дисплей отключён. Повторите подключение.",
+                    "The linked display is disconnected. Reconnect it and try again."))
         }
         if link.presentation == .stream {
             try startLinkedVideo(item, target: target)
         } else if CGDisplayMirrorsDisplay(target.id) != id {
-            throw StudioError("Связанный дисплей не подтвердил видеоповтор.")
+            throw StudioError(
+                L10n.text(
+                    "Связанный дисплей не подтвердил видеоповтор.",
+                    "macOS couldn’t confirm mirroring on the linked display."))
         }
         // Only confirmed virtual screens may initiate a later presentation.
         routes[id] = PresentationRoute(destination: target.id)
@@ -287,7 +309,7 @@ public final class StudioController: NSObject, ObservableObject {
         for request in requests {
             if let sourceID = request.sourceID, CGDisplayIsOnline(sourceID) == 0 {
                 stop(request.id)
-                previewError = "Источник отключён."
+                previewError = L10n.text("Источник отключён.", "The source display was disconnected.")
             } else if request.targetID != 0 {
                 if let target = screens.first(where: { $0.studioID == request.targetID }) {
                     sessions.first { $0.id == request.id }?.window.setFrame(target.frame, display: true)
@@ -298,7 +320,7 @@ public final class StudioController: NSObject, ObservableObject {
                         suspended.insert(id)
                     }
                     stop(request.id)
-                    previewError = "Экран для вывода отключён."
+                    previewError = L10n.text("Экран для вывода отключён.", "The destination display was disconnected.")
                 }
             }
         }
@@ -323,7 +345,10 @@ public final class StudioController: NSObject, ObservableObject {
         do {
             if request.hdr, !targets.contains(where: { $0.edr && (request.targetID == 0 || request.targetID == $0.id) })
             {
-                throw StudioError("Для HDR выберите дисплей с поддержкой расширенного динамического диапазона.")
+                throw StudioError(
+                    L10n.text(
+                        "Для HDR выберите дисплей с поддержкой расширенного динамического диапазона.",
+                        "Choose a display that supports HDR."))
             }
             pending = request
             if let displayID = request.sourceID {
@@ -357,7 +382,10 @@ public final class StudioController: NSObject, ObservableObject {
             cancelPending()
             permissionDenied = true
             previewError =
-                "Разрешите LumaDeck запись экрана в настройках конфиденциальности. Затем перезапустите приложение."
+                L10n.text(
+                    "Разрешите LumaDeck запись экрана в настройках конфиденциальности. Затем перезапустите приложение.",
+                    "Allow LumaDeck to record the screen in System Settings → Privacy & Security, then reopen LumaDeck."
+                )
             return
         }
         Task {
@@ -365,10 +393,18 @@ public final class StudioController: NSObject, ObservableObject {
                 let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
                 guard pending?.id == request.id else { return }
                 guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
-                    throw StudioError("Выбранный экран недоступен для захвата.")
+                    throw StudioError(
+                        L10n.text(
+                            "Выбранный экран недоступен для захвата.",
+                            "The selected display isn’t available for screen capture."))
                 }
                 let ownApp = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
-                guard !ownApp.isEmpty else { throw StudioError("Не удалось исключить окна LumaDeck из трансляции.") }
+                guard !ownApp.isEmpty else {
+                    throw StudioError(
+                        L10n.text(
+                            "Не удалось исключить окна LumaDeck из трансляции.",
+                            "LumaDeck couldn’t exclude its own windows from the stream."))
+                }
                 let filter = SCContentFilter(display: display, excludingApplications: ownApp, exceptingWindows: [])
                 await launch(filter: filter, request: request)
             } catch { fail(error, id: request.id) }
@@ -380,15 +416,17 @@ public final class StudioController: NSObject, ObservableObject {
         do {
             let target = NSScreen.screens.first(where: { $0.studioID == request.targetID })
             if request.targetID != 0 && target == nil {
-                throw StudioError("Выберите доступный экран для вывода.")
+                throw StudioError(
+                    L10n.text("Выберите доступный экран для вывода.", "Choose an available destination display."))
             }
-            var title = targets.first { $0.id == request.sourceID }?.name ?? request.kind.rawValue
+            var title = targets.first { $0.id == request.sourceID }?.name ?? request.kind.localizedTitle
             if #available(macOS 15.2, *), request.kind != .display {
                 let pid = ProcessInfo.processInfo.processIdentifier
                 guard !filter.includedApplications.contains(where: { $0.processID == pid }),
                     !filter.includedWindows.contains(where: { $0.owningApplication?.processID == pid })
                 else {
-                    throw StudioError("Для показа выберите окна другого приложения.")
+                    throw StudioError(
+                        L10n.text("Для показа выберите окна другого приложения.", "Choose windows from another app."))
                 }
                 let apps = Set(
                     filter.includedWindows.compactMap { $0.owningApplication?.applicationName }
@@ -417,7 +455,10 @@ public final class StudioController: NSObject, ObservableObject {
                 guard let owner = panels.first(where: { $0.configuration.id == configuration }),
                     owner.id == request.sourceID, linked(owner.configuration)?.id == request.targetID
                 else {
-                    throw StudioError("Назначение связанного показа изменилось. Запустите показ повторно.")
+                    throw StudioError(
+                        L10n.text(
+                            "Назначение связанного показа изменилось. Запустите показ повторно.",
+                            "The destination for this linked stream has changed. Start the stream again."))
                 }
             }
             sessions.append(live)
@@ -565,9 +606,17 @@ extension StudioController {
             !busy, CGDisplayIsActive(panel.id) != 0, CGDisplayIsActive(target.id) != 0,
             CGDisplayMirrorsDisplay(target.id) == 0, CGDisplayMirrorsDisplay(panel.id) == 0,
             let output = NSScreen.screens.first(where: { $0.studioID == target.id })
-        else { throw StudioError("Для трансляции нужны свободные независимые экраны. Отключите видеоповтор.") }
+        else {
+            throw StudioError(
+                L10n.text(
+                    "Для трансляции нужны свободные независимые экраны. Отключите видеоповтор.",
+                    "Streaming requires two available displays. Turn off mirroring and try again."))
+        }
         guard CGPreflightScreenCaptureAccess() else {
-            throw StudioError("Сначала дайте LumaDeck доступ к записи экрана в настройках конфиденциальности.")
+            throw StudioError(
+                L10n.text(
+                    "Сначала дайте LumaDeck доступ к записи экрана в настройках конфиденциальности.",
+                    "First, allow LumaDeck to record the screen in System Settings → Privacy & Security."))
         }
         let request = try (link.video ?? LinkedVideo()).request(
             source: panel.id, destination: target.id, occupied: occupied,
@@ -593,14 +642,19 @@ extension StudioController {
                     onReapplyMirror(panel.id, target.id)
                 } else {
                     previewError =
-                        "Для восстановления видеоповтора откройте «Расстановка» и выберите источник «\(panel.name)»."
+                        L10n.text(
+                            "Для восстановления видеоповтора откройте «Расстановка» и выберите источник «\(panel.name)».",
+                            "To restore mirroring, open Arrangement and select “\(panel.name)” as the source.")
                 }
             } else if link.presentation == .stream {
                 let current = sessions.filter { $0.request.linkID == panel.configuration.id }
                 if current.contains(where: { $0.request.targetID == target.id }) { continue }
                 if suspended.contains(panel.configuration.id) || current.contains(where: { !$0.safeToResume }) {
                     previewError =
-                        "Скрытый, изменённый или остановленный кадр не переносится автоматически. Повторите показ вручную."
+                        L10n.text(
+                            "Скрытый, изменённый или остановленный кадр не переносится автоматически. Повторите показ вручную.",
+                            "Hidden, edited, and paused streams don’t move automatically. Start the stream again manually."
+                        )
                     continue
                 }
                 do {
@@ -618,7 +672,9 @@ extension StudioController {
 
     func resumeLinked(_ panel: VirtualPanel) {
         guard canResumeLinked(panel), mayStartAutomaticStreams(), let target = linked(panel.configuration) else {
-            previewError = "Подключите связанный дисплей и завершите изменение настроек."
+            previewError = L10n.text(
+                "Подключите связанный дисплей и завершите изменение настроек.",
+                "Connect the linked display and finish applying your changes.")
             return
         }
         do {

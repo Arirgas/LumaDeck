@@ -1,5 +1,6 @@
 import AppKit
 import ScreenCaptureKit
+import LumaLanguage
 
 enum CaptureKind: String, CaseIterable, Codable {
     case display = "Дисплей", window = "Окно", group = "Группа окон", apps = "Приложения"
@@ -15,10 +16,10 @@ enum CaptureKind: String, CaseIterable, Codable {
 
     var action: String {
         switch self {
-        case .display: return "Начать показ"
-        case .window: return "Выбрать окно…"
-        case .group: return "Выбрать окна…"
-        case .apps: return "Выбрать приложения…"
+        case .display: return L10n.text("Начать показ", "Start Stream")
+        case .window: return L10n.text("Выбрать окно…", "Choose Window…")
+        case .group: return L10n.text("Выбрать окна…", "Choose Windows…")
+        case .apps: return L10n.text("Выбрать приложения…", "Choose Apps…")
         }
     }
 }
@@ -44,13 +45,22 @@ struct CaptureRequest: Identifiable {
         style: PanelStyle = PanelStyle(), presetID: UUID? = nil, detail: CaptureDetail = .automatic, linkID: UUID? = nil
     ) throws {
         if kind == .display && (display == 0 || target == display) {
-            throw StudioError("Для вывода выберите другой дисплей или плавающее окно.")
+            throw StudioError(
+                L10n.text(
+                    "Для вывода выберите другой дисплей или плавающее окно.",
+                    "Choose another display or use Picture in Picture."))
         }
         guard target == 0 || !occupied.contains(target) else {
-            throw StudioError("На этом экране уже идёт показ. Выберите другой экран или режим поверх окон.")
+            throw StudioError(
+                L10n.text(
+                    "На этом экране уже идёт показ. Выберите другой экран или режим поверх окон.",
+                    "This display is already showing a stream. Choose another display or use Picture in Picture."))
         }
         guard (0...200).contains(fps) else {
-            throw StudioError("Укажите частоту до 200 кадров/с или выберите «Без лимита».")
+            throw StudioError(
+                L10n.text(
+                    "Укажите частоту до 200 кадров/с или выберите «Без лимита».",
+                    "Choose a frame rate of up to 200 fps or select Unlimited."))
         }
         self.kind = kind
         self.sourceID = kind == .display ? display : nil
@@ -70,7 +80,9 @@ struct CaptureRequest: Identifiable {
         let config: SCStreamConfiguration
         if hdr {
             guard #available(macOS 15, *) else {
-                throw StudioError("Для показа HDR требуется macOS 15 или новее.")
+                throw StudioError(
+                    L10n.text(
+                        "Для показа HDR требуется macOS 15 или новее.", "HDR streaming requires macOS 15 or later."))
             }
             // The window can move between displays. Preserve the canonical
             // signal, including its color attachments, until the Metal pass.
@@ -168,9 +180,10 @@ final class CaptureSession: ObservableObject, Identifiable {
         } else if window.canvas.freeze() {
             frozen = true
         } else {
-            freezeError = "Дождитесь следующего кадра и попробуйте ещё раз."
+            freezeError = L10n.text(
+                "Дождитесь следующего кадра и попробуйте ещё раз.", "Wait for the next frame and try again.")
         }
-        window.title = frozen ? title + " · Стоп-кадр" : title
+        window.title = frozen ? title + L10n.text(" · Стоп-кадр", " · Paused") : title
     }
 
     func close(windowIsClosing: Bool = false) {

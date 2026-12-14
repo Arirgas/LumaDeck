@@ -1,11 +1,12 @@
 import CoreImage
+import LumaLanguage
 import XCTest
 @testable import StudioKit
 
 final class StudioKitTests: XCTestCase {
     func testLogicalDimensionsAndLocalizedRate() throws {
         let mode = try VirtualMode(width: "1920", height: "1080", refresh: "59,94", retina: true)
-        XCTAssertEqual(mode.pixelSize, "3840 × 2160 пикс.")
+        XCTAssertEqual(mode.pixelSize, L10n.isEnglish ? "3840 × 2160 px" : "3840 × 2160 пикс.")
         XCTAssertEqual(mode.refresh, 59.94)
         XCTAssertNoThrow(try VirtualMode(width: "4320", height: "8192", refresh: "24", retina: false))
         XCTAssertNoThrow(try VirtualMode(width: "320", height: "320", refresh: "240", retina: true))
