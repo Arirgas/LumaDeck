@@ -36,7 +36,17 @@ extension CaptureSession {
             PictureCommand("Ближайший пиксель", checked: effects.nearest) {
                 self.effects.nearest.toggle()
             })
-        if request.targetID == 0 {
+        menu.addItem(PictureCommand("Обвести область кадра…") { self.beginCrop() })
+        menu.addItem(PictureCommand("Показать весь кадр") { self.effects.crop = FrameMargins() })
+        if request.targetID == 0 && (window.tabbedWindows?.count ?? 0) <= 1 {
+            menu.addItem(
+                PictureCommand(
+                    window.styleMask.contains(.fullScreen) ? "Выйти из полноэкранного режима" : "На весь экран"
+                ) {
+                    self.togglePictureFullScreen()
+                })
+        }
+        if request.targetID == 0 && !window.styleMask.contains(.fullScreen) {
             menu.addItem(.separator())
             let tabbed = (window.tabbedWindows?.count ?? 0) > 1
             if !tabbed {
@@ -68,6 +78,7 @@ extension CaptureSession {
             }
             let candidates = other.filter {
                 $0.id != id && $0.request.targetID == 0 && $0.window.isVisible
+                    && !$0.window.styleMask.contains(.fullScreen)
                     && ($0.window.tabbedWindows?.count ?? 0) < 2
             }
             if !candidates.isEmpty {

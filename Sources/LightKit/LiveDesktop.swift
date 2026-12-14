@@ -112,11 +112,12 @@ private final class LiveDisplay {
     let stream: SCStream
     let receiver = FilterReceiver()
     let dimensions: CGSize
+    let capturesHDR: Bool
     private var stopped = false
     private var ready = false
 
     init(
-        screen: NSScreen, display: SCDisplay, filter: SCContentFilter, image: LiveImage, fps: Int,
+        screen: NSScreen, display: SCDisplay, filter: SCContentFilter, image: LiveImage, fps: Int, hdr: Bool,
         failure: @escaping () -> Void
     ) throws {
         screenID = display.displayID
@@ -128,35 +129,51 @@ private final class LiveDisplay {
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
         canvas = try FilterCanvas(screen: screen, image: image)
         panel.contentView = canvas
-        let settings = SCStreamConfiguration()
+        capturesHDR = hdr
+        let settings: SCStreamConfiguration
+        if hdr {
+            guard #available(macOS 15.0, *), screen.maximumPotentialExtendedDynamicRangeColorComponentValue > 1 else {
+                throw LiveError("Для потока HDR нужны macOS 15 и диапазон EDR на каждом экране.")
+            }
+            settings = SCStreamConfiguration(preset: .captureHDRStreamLocalDisplay)
+            settings.pixelFormat = kCVPixelFormatType_64RGBAHalf
+            settings.colorSpaceName = CGColorSpace.extendedLinearSRGB
+        } else {
+            settings = SCStreamConfiguration()
+            settings.pixelFormat = kCVPixelFormatType_32BGRA
+            settings.colorSpaceName = CGColorSpace.sRGB
+        }
         settings.width = Int(dimensions.width)
         settings.height = Int(dimensions.height)
         settings.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(min(60, max(10, fps))))
         settings.queueDepth = 4
         settings.showsCursor = false
         settings.capturesAudio = false
-        settings.pixelFormat = kCVPixelFormatType_32BGRA
-        settings.colorSpaceName = CGColorSpace.sRGB
         stream = SCStream(filter: filter, configuration: settings, delegate: receiver)
         try stream.addStreamOutput(receiver, type: .screen, sampleHandlerQueue: .main)
         canvas.onFailure = failure
         receiver.submit = { [weak self] frame in
             guard let self, !self.stopped else { return }
             guard let frame else { failure(); return }
+            if self.capturesHDR && CVPixelBufferGetPixelFormatType(frame) != kCVPixelFormatType_64RGBAHalf {
+                failure()
+                return
+            }
             self.canvas.frameBuffer = frame
-            if self.ready, !self.panel.isVisible { self.panel.orderFrontRegardless() }
+            if self.ready, !self.panel.isVisible { self.panel.showEffect() }
         }
     }
 
     func present() {
         ready = true
-        if canvas.frameBuffer != nil { panel.orderFrontRegardless() }
+        if canvas.frameBuffer != nil { panel.showEffect() }
     }
 
     func check(_ screen: NSScreen) -> Bool {
         guard screen.frame == panel.frame, screen.convertRectToBacking(screen.frame).size == dimensions,
             CGDisplayIsInMirrorSet(screenID) == 0, CGDisplayIsAsleep(screenID) == 0
         else { return false }
+        if capturesHDR && screen.maximumPotentialExtendedDynamicRangeColorComponentValue <= 1 { return false }
         canvas.headroom = canvas.image.edr > 1 ? Double(screen.maximumExtendedDynamicRangeColorComponentValue) : 1
         canvas.holes =
             NSApp.isActive
@@ -176,7 +193,7 @@ private final class LiveDisplay {
         receiver.submit = { _ in }
         canvas.onFailure = nil
         canvas.frameBuffer = nil
-        panel.orderOut(nil)
+        panel.removeEffect()
         Task { [stream] in try? await stream.stopCapture() }
     }
 }
@@ -240,13 +257,18 @@ final class LiveDesktop: ObservableObject {
         session = UUID()
     }
 
-    func start(_ id: ID, targets: [ID], fps: Int) {
+    func capturesHDR(_ id: ID) -> Bool { screens[id]?.capturesHDR ?? false }
+    func start(_ id: ID, targets: [ID], fps: Int, hdr: Bool) {
         guard !preparing, members[id] == nil else { return }
         warning = nil
         let ids = Set(targets).sorted()
         guard ids.contains(id), ids.count <= 4,
             ids.allSatisfy({ members[$0] == nil && screen($0) != nil && CGDisplayIsInMirrorSet($0) == 0 })
         else { warning = "Выберите до четырёх свободных экранов без видеоповтора."; return }
+        if hdr && !ids.allSatisfy({ (screen($0)?.maximumPotentialExtendedDynamicRangeColorComponentValue ?? 1) > 1 }) {
+            warning = "Для потока HDR нужен дополнительный динамический диапазон на каждом экране группы."
+            return
+        }
         guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
             warning =
                 "Разрешите запись экрана для LumaDeck в настройках конфиденциальности macOS и перезапустите приложение."
@@ -283,7 +305,7 @@ final class LiveDesktop: ObservableObject {
                     let filter = SCContentFilter(
                         display: display, excludingApplications: [owner], exceptingWindows: exceptions)
                     let output = try LiveDisplay(
-                        screen: currentScreen, display: display, filter: filter, image: current(id), fps: fps
+                        screen: currentScreen, display: display, filter: filter, image: current(id), fps: fps, hdr: hdr
                     ) { [weak self] in
                         guard let self else { return }
                         if session == generation && preparing { cancelStart() }
@@ -326,7 +348,9 @@ final class LiveDesktop: ObservableObject {
         }
         for (id, output) in screens {
             let expired = expiry[id].map { $0 <= Date() } ?? false
-            let missing = !output.canvas.rendered && (launched[id]?.timeIntervalSinceNow ?? 0) < -5
+            let missing =
+                !ScreenshotPause.shared.paused && !output.canvas.rendered
+                && (launched[id]?.timeIntervalSinceNow ?? 0) < -5
             let hot =
                 ProcessInfo.processInfo.thermalState == .critical
                 || (output.canvas.image.edr > 1 && ProcessInfo.processInfo.thermalState == .serious)

@@ -8,6 +8,7 @@ struct LiveFilterView: View {
     let id: CGDirectDisplayID
     let targets: (() -> [CGDirectDisplayID])?
     @State private var sync = false
+    @State private var hdr = false
     @State private var fps = 30
     @State private var loading = false
     @State private var importTask: Task<Void, Never>?
@@ -39,6 +40,7 @@ struct LiveFilterView: View {
                 }
                 Divider()
                 picker
+                LivePresetControls(desktop: desktop, id: id)
                 slider("Смешивание", \.mix, 0...1)
                 slider("Резкость", \.sharpness, 0...2)
                 slider("Местный контраст", \.definition, 0...2)
@@ -62,7 +64,7 @@ struct LiveFilterView: View {
                     Button("Сбросить") { desktop.edit(LiveImage(), for: id) }
                 }
                 Text(
-                    "Поток SDR может запаздывать и скрывать защищённое видео. Указатель остаётся в исходных координатах. Удерживайте ⌃⌥, чтобы снять все живые фильтры."
+                    "Поток может запаздывать и скрывать защищённое видео. Указатель остаётся в исходных координатах. Удерживайте ⌃⌥, чтобы снять все живые фильтры."
                 )
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
@@ -87,7 +89,8 @@ struct LiveFilterView: View {
                         Text("Осталось \(max(0,Int(ceil(expiry.timeIntervalSince(context.date))))) с").monospacedDigit()
                     }
                 } else {
-                    Text("В работе · экранов \(members.count)").foregroundStyle(.secondary)
+                    Text((desktop.capturesHDR(id) ? "HDR" : "SDR") + " · экранов \(members.count)").foregroundStyle(
+                        .secondary)
                 }
             }
         } else if desktop.preparing {
@@ -97,6 +100,14 @@ struct LiveFilterView: View {
                 Button("Отмена") { desktop.cancelStart() }
             }
         } else {
+            if #available(macOS 15, *), controller.potentialHeadroom(id) > 1 {
+                Toggle("Принимать HDR в 16-битном формате", isOn: $hdr).toggleStyle(.switch).controlSize(.small)
+                if hdr {
+                    Text(
+                        "Поток HDR использует больше памяти. Таблицы SDR и некоторые стили ограничивают яркие участки."
+                    ).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
             if targets != nil {
                 Toggle("Включить на экранах активной группы", isOn: $sync).toggleStyle(.switch).controlSize(.small)
             }
@@ -113,7 +124,8 @@ struct LiveFilterView: View {
                             "Сначала отключите прямое XDR, усиление через таблицу цвета и временный профиль ICC."
                         return
                     }
-                    desktop.start(id, targets: ids, fps: fps)
+                    controller.reference.stop()
+                    desktop.start(id, targets: ids, fps: fps, hdr: hdr && controller.potentialHeadroom(id) > 1)
                 }.buttonStyle(.borderedProminent).disabled(loading)
                 Picker("Кадров/с", selection: $fps) {
                     ForEach([15, 30, 60], id: \.self) { Text("\($0)").tag($0) }

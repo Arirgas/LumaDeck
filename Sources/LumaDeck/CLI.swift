@@ -16,6 +16,7 @@ enum CLI {
           LumaDeck ddc ID 0…100            Задать яркость внешнего монитора
           LumaDeck cec [ID]                Прочитать состояние HDMI-CEC без команд ТВ
           LumaDeck signal [ID]             Формат сигнала и варианты драйвера, JSON
+          LumaDeck edid-check A B          Сравнить два файла EDID без записи, JSON
           LumaDeck link [ID]               Состояние DPCD, DSC и CEC
           LumaDeck cec ID КОМАНДА          Команда ТВ по HDMI-CEC
           LumaDeck vcp ID ИМЯ [ЗНАЧЕНИЕ]    Чтение или запись значения DDC
@@ -61,6 +62,19 @@ enum CLI {
                     }
                     if let result { FileHandle.standardOutput.write(result + Data([10])) }
                 }
+            case "native-link" where params.count == 1:
+                print(try MonitorControl.nativeLink(target(params.first).id))
+            case "edid-check" where params.count == 2:
+                func input(_ file: String) throws -> Data {
+                    let url = URL(fileURLWithPath: file)
+                    guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+                        throw DisplayError("Выберите обычный файл EDID.")
+                    }
+                    let handle = try FileHandle(forReadingFrom: url)
+                    defer { try? handle.close() }
+                    return try handle.read(upToCount: 128 * 256 + 1) ?? Data()
+                }
+                print(try MonitorControl.previewEDID(original: input(params[0]), candidate: input(params[1])))
             case "signal" where params.count <= 1:
                 print(try MonitorControl.signalReport(target(params.first).id))
             case "link" where params.count <= 1:

@@ -5,17 +5,20 @@ import ColorSync
 public struct MonitorView: View {
     private let displayID: CGDirectDisplayID
 
-    public init(displayID: CGDirectDisplayID) {
+    private let propagated: ((String, UInt16, UInt16, UInt16) -> Void)?
+    public init(displayID: CGDirectDisplayID, propagated: ((String, UInt16, UInt16, UInt16) -> Void)? = nil) {
         self.displayID = displayID
+        self.propagated = propagated
     }
 
     public var body: some View {
-        MonitorPanel(id: displayID).id(displayID)
+        MonitorPanel(id: displayID, propagated: propagated).id(displayID)
     }
 }
 
 private struct MonitorPanel: View {
     let id: CGDirectDisplayID
+    let propagated: ((String, UInt16, UInt16, UInt16) -> Void)?
 
     @State private var snapshot: MonitorSnapshot?
     @State private var busy = false
@@ -310,9 +313,12 @@ private struct MonitorPanel: View {
         Task { @MainActor in
             defer { busy = false; revision += 1 }
             do {
-                let actual = try await MonitorControl.set(code, value: value, for: id, edid: edid)
-                snapshot?.readings[code] = actual
-                if actual == nil {
+                let change = try await MonitorControl.set(code, value: value, for: id, edid: edid)
+                if let levels = change.linkedLevels {
+                    propagated?(code.name, levels.before, levels.after, levels.maximum)
+                }
+                snapshot?.readings[code] = change.actual
+                if change.actual == nil {
                     pollSeconds = 0
                     notice = "Команда отправлена. Результат не подтверждён, так как связь с монитором могла прерваться."
                 }

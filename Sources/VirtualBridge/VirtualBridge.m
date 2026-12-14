@@ -1,6 +1,8 @@
 #import "VirtualBridge.h"
 #import <objc/runtime.h>
-#import <IOKit/graphics/IOGraphicsTypes.h>
+// CGVirtualDisplayMode takes a transfer-function selector. This is not
+// IOKit's dynamic-range capability bit mask. Verify actual EDR on activation.
+static const uint32_t LDTransferFunctionPQ = 1;
 
 // Resolve these private CoreGraphics classes only at runtime. The protocols
 // describe the ABI only. There is no link-time dependency on any SPI symbol.
@@ -139,7 +141,7 @@ static void failure(NSError **error, NSString *message) {
         // Confirm EDR through NSScreen before accepting the new display.
         id<LDMode> candidate = (id<LDMode>)[NSClassFromString(@"CGVirtualDisplayMode") alloc];
         id<LDMode> mode = hdr ? [candidate initWithWidth:width height:height refreshRate:refresh
-                                       transferFunction:kIODynamicRangeHDR10]
+                                       transferFunction:LDTransferFunctionPQ]
                               : [candidate initWithWidth:width height:height refreshRate:refresh];
         id<LDSettings> settings = [NSClassFromString(@"CGVirtualDisplaySettings") new];
         if (!mode || !settings || !desc) {
@@ -151,7 +153,7 @@ static void failure(NSError **error, NSString *message) {
         for (NSArray<NSNumber *> *entry in additionalModes) {
             id<LDMode> blank = (id<LDMode>)[NSClassFromString(@"CGVirtualDisplayMode") alloc];
             id<LDMode> extra = hdr ? [blank initWithWidth:entry[0].unsignedIntValue height:entry[1].unsignedIntValue
-                                              refreshRate:entry[2].doubleValue transferFunction:kIODynamicRangeHDR10]
+                                              refreshRate:entry[2].doubleValue transferFunction:LDTransferFunctionPQ]
                                    : [blank initWithWidth:entry[0].unsignedIntValue height:entry[1].unsignedIntValue
                                               refreshRate:entry[2].doubleValue];
             if (!extra) {

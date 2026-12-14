@@ -147,12 +147,68 @@ struct ProtectedSignal {
 
 @MainActor final class SignalSession: ObservableObject {
     static let shared = SignalSession()
-    var applicationReady:()->Bool={true}
+    var applicationReady: () -> Bool = { true }
     @Published private(set) var busy = false
     @Published private(set) var revision = 0
     @Published private(set) var saved: [String: ProtectedSignal] = [:]
     @Published private(set) var status: [String: String] = [:]
     private var worker: Task<Void, Never>?
+    private static let storeKey = "LumaDeck.signalRules.v1"
+    @Published private(set) var persistent = [String: StoredSignal]()
+    private var pausedAtLaunch = false
+
+    func launch() {
+        persistent = StoredSignal.decode(UserDefaults.standard.data(forKey: Self.storeKey))
+        pausedAtLaunch = NSEvent.modifierFlags.contains(.shift)
+        if !persistent.isEmpty && !pausedAtLaunch { startWorker() }
+    }
+
+    func stored(_ device: OverrideDevice, for transfer: Int) -> StoredSignal? {
+        persistent[StoredSignal.identity(device) + "-" + String(transfer)]
+    }
+
+    private func persist() {
+        if let data = try? JSONEncoder().encode(persistent) {
+            UserDefaults.standard.set(data, forKey: Self.storeKey)
+        }
+    }
+
+    func remember(_ device: OverrideDevice, for transfer: Int) throws {
+        guard let rule = active(device, for: transfer), rule.device == device,
+            let live = SignalInfo.read(for: device), live.matches(rule.baseline),
+            let stored = StoredSignal(identity: StoredSignal.identity(device), info: live, color: rule.color)
+        else { throw OverrideError("Проверьте, что сохранённый формат сейчас активен.") }
+        try device.requireCurrent()
+        guard persistent.count < 64 || persistent[stored.key] != nil else {
+            throw OverrideError("Сохранено 64 правила защиты.")
+        }
+        persistent[stored.key] = stored
+        persist()
+    }
+
+    private func bindSavedRules() {
+        guard !pausedAtLaunch, !persistent.isEmpty else { return }
+        for screen in NSScreen.screens {
+            guard let id = screen.deviceDescription[.init("NSScreenNumber")] as? UInt32,
+                CGDisplayIsAsleep(id) == 0, let device = try? OverrideDevice(id), !device.builtin
+            else { continue }
+            let identity = StoredSignal.identity(device)
+            for record in persistent.values where record.identity == identity {
+                let key = key(device, record.eotf)
+                if let current = saved[key], current.device == device,
+                    let active = LinkInventory.read(device, driver: current.baseline, list: false),
+                    active.uuid == current.baseline.link?.uuid, active.seed == current.baseline.link?.seed
+                {
+                    continue
+                }
+                guard (try? device.requireCurrent()) != nil, let live = SignalInfo.read(for: device),
+                    let option = record.resolve(identity: identity, live: live)
+                else { continue }
+                saved[key] = ProtectedSignal(
+                    device: device, baseline: live, color: option.color, lastAttempt: saved[key]?.lastAttempt)
+            }
+        }
+    }
 
     func active(_ device: OverrideDevice, for eotf: Int) -> ProtectedSignal? {
         saved[key(device, eotf)]
@@ -161,7 +217,9 @@ struct ProtectedSignal {
     private func key(_ device: OverrideDevice, _ eotf: Int) -> String { device.uuid + "-" + String(eotf) }
 
     func apply(_ value: SignalValue, device: OverrideDevice, baseline: SignalInfo) async throws -> String {
-        guard applicationReady(), !busy, !EDIDPreview.pending else { throw OverrideError("Сначала завершите другую проверку дисплея.") }
+        guard applicationReady(), !busy, !EDIDPreview.pending else {
+            throw OverrideError("Сначала завершите другую проверку дисплея.")
+        }
         busy = true
         defer { busy = false; revision += 1 }
         let kept = try await SignalTransaction.run(device: device, reference: baseline, requested: value) {
@@ -204,6 +262,11 @@ struct ProtectedSignal {
         let color = link.current.color
         saved[key(device, color.eotf)] = ProtectedSignal(device: device, baseline: live, color: color)
         status.removeValue(forKey: device.uuid)
+        if stored(device, for: color.eotf) != nil { try remember(device, for: color.eotf) }
+        startWorker()
+    }
+
+    private func startWorker() {
         if worker == nil {
             worker = Task {
                 while !Task.isCancelled {
@@ -217,11 +280,16 @@ struct ProtectedSignal {
     func remove(_ device: OverrideDevice, eotf: Int) {
         saved.removeValue(forKey: key(device, eotf))
         status.removeValue(forKey: device.uuid)
-        if saved.isEmpty { worker?.cancel(); worker = nil }
+        if let entry = stored(device, for: eotf) {
+            persistent.removeValue(forKey: entry.key)
+            persist()
+        }
+        if saved.isEmpty && (persistent.isEmpty || pausedAtLaunch) { worker?.cancel(); worker = nil }
     }
 
     private func check() async {
         guard applicationReady(), !busy, !EDIDPreview.pending, NSApp.modalWindow == nil else { return }
+        bindSavedRules()
         for (key, rule) in saved {
             let device = rule.device
             guard CGDisplayIsAsleep(device.id) == 0, (try? device.requireCurrent()) != nil,
@@ -258,6 +326,8 @@ struct ProtectedSignal {
 }
 
 extension MonitorControl {
-    @MainActor public static var configurationBusy:Bool{SignalSession.shared.busy || EDIDPreview.pending}
-    @MainActor public static func coordinateChanges(_ ready:@escaping ()->Bool){SignalSession.shared.applicationReady=ready}
+    @MainActor public static var configurationBusy: Bool { SignalSession.shared.busy || EDIDPreview.pending }
+    @MainActor public static func coordinateChanges(_ ready: @escaping () -> Bool) {
+        SignalSession.shared.applicationReady = ready; SignalSession.shared.launch()
+    }
 }

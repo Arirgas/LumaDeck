@@ -56,6 +56,7 @@ enum LumaDeck {
     private var hideIndicator: Timer?
     private var hideMenuLabel: Timer?
     private var shortcuts: [EventHotKeyRef] = []
+    private var routes = ShortcutRoutes()
     private var eventHandler: EventHandlerRef?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -184,6 +185,8 @@ enum LumaDeck {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        routes.reset()
+        deck.registerKeys = {}
         for key in shortcuts { UnregisterEventHotKey(key) }
         if let eventHandler { RemoveEventHandler(eventHandler) }
         Self.currentDeck = nil
@@ -220,12 +223,14 @@ enum LumaDeck {
     }
 
     private func registerKeys() {
+        routes.reset()
+        deck.actions.cancel()
         for key in shortcuts { UnregisterEventHotKey(key) }
         shortcuts = []
-        guard deck.preferences.shortcuts else { return }
+        guard deck.preferences.shortcuts, !ShortcutRecorder.isRecording else { return }
         if eventHandler == nil {
             var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-            InstallEventHandler(
+            let installed = InstallEventHandler(
                 GetApplicationEventTarget(),
                 { _, event, opaque in
                     guard let event, let opaque else { return OSStatus(eventNotHandledErr) }
@@ -237,22 +242,54 @@ enum LumaDeck {
                     guard result == noErr, key.signature == 0x4c554d41 else { return OSStatus(eventNotHandledErr) }
                     let delegate = Unmanaged<AppDelegate>.fromOpaque(opaque).takeUnretainedValue()
                     let action = key.id
-                    Task { @MainActor in delegate.action(action) }
+                    Task { @MainActor in delegate.dispatchShortcut(action) }
                     return noErr
                 }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &eventHandler)
+            guard installed == noErr, eventHandler != nil else {
+                deck.message = "Не удалось подключить обработчик сочетаний клавиш."
+                return
+            }
         }
-        for (idx, action) in deck.keyActions.enumerated() where action.binding.enabled {
-            let code = action.binding.code
+        let actions = deck.keyActions
+        for action in actions where action.binding.enabled {
+            guard ShortcutInput.supported(action.binding),
+                ShortcutInput.conflict(action.binding, id: action.id, among: actions) == nil,
+                let code = UInt32(exactly: action.binding.code),
+                let modifiers = UInt32(exactly: action.binding.modifier)
+            else {
+                deck.message = "Проверьте сочетание для «\(action.label)» в настройках."
+                continue
+            }
             var token: EventHotKeyRef?
-            let key = EventHotKeyID(signature: 0x4c554d41, id: UInt32(idx))
-            let status = RegisterEventHotKey(
-                UInt32(code), UInt32(action.binding.modifier), key,
-                GetApplicationEventTarget(), 0, &token)
-            guard status == noErr, let token, eventHandler != nil else {
-                deck.message = "Не удалось назначить все сочетания. Проверьте конфликты с другими приложениями."
+            let key = EventHotKeyID(signature: 0x4c554d41, id: routes.reserve(action))
+            let status = RegisterEventHotKey(code, modifiers, key, GetApplicationEventTarget(), 0, &token)
+            guard status == noErr, let token else {
+                routes.discard(key.id)
+                deck.message =
+                    "Не удалось назначить \(ShortcutInput.label(action.binding)) для «\(action.label)». Проверьте конфликты с другими приложениями."
                 continue
             }
             shortcuts.append(token)
+        }
+    }
+
+    private func dispatchShortcut(_ token: UInt32) {
+        guard !deck.locked, deck.preferences.shortcuts, !ShortcutRecorder.isRecording, NSApp.modalWindow == nil,
+            let entry = routes.resolve(token, among: deck.keyActions)
+        else { return }
+        if let index = UInt32(entry.id), index < KeyBinding.bases.count {
+            action(index)
+        } else if let profileID = entry.profile {
+            if let profile = deck.preferences.profiles.first(where: { $0.id == profileID }) { deck.apply(profile) }
+        } else if let controlID = entry.control {
+            if let item = deck.preferences.accessories?.first(where: { $0.id == controlID && $0.enabled }),
+                let s = deck.available.first(where: { $0.key == item.key })
+            {
+                deck.integrations.run(item, s)
+            }
+        } else if let custom = deck.preferences.actions?.first(where: { $0.id.uuidString == entry.id }) {
+            // A custom action has its own pointer/main/selected/fixed screen policy.
+            deck.performShortcut(custom)
         }
     }
 
@@ -291,18 +328,6 @@ enum LumaDeck {
             return
         }
         if id == 15, let s = deck.current { deck.curtains.flip(s); return }
-        if id >= KeyBinding.bases.count {
-            guard deck.keyActions.indices.contains(Int(id)) else { return }
-            let entry = deck.keyActions[Int(id)]
-            if let profile = deck.preferences.profiles.first(where: { $0.id == entry.profile }) {
-                deck.apply(profile)
-            } else if let item = deck.preferences.accessories?.first(where: { $0.id == entry.control && $0.enabled }),
-                let s = deck.available.first(where: { $0.key == item.key })
-            {
-                deck.integrations.run(item, s)
-            }
-            return
-        }
         guard let screen = deck.current, screen.active else { return }
         if id == 16 {
             if !screen.builtin {

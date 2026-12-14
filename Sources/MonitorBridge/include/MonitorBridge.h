@@ -17,6 +17,7 @@ int32_t LDMVirtualEDID(LDMChannel *_Nonnull channel, CFDataRef _Nullable data);
 
 // QuartzCore native link modes. Mode identifiers are opaque and only valid
 // for the currently connected display. These methods run on the main thread.
+int32_t LDMSystemHDR(uint32_t display);
 CFDictionaryRef _Nullable LDMCopyLinkModes(uint32_t display, bool list) CF_RETURNS_RETAINED;
 bool LDMRequestLinkMode(uint32_t display, CFStringRef _Nonnull uuid, uint32_t seed,
                         uint64_t expected, uint64_t requested);

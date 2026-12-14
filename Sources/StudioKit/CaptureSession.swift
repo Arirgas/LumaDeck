@@ -36,11 +36,12 @@ struct CaptureRequest: Identifiable {
     let style: PanelStyle
     let presetID: UUID?
     let detail: CaptureDetail
+    let linkID: UUID?
 
     init(
         kind: CaptureKind, display: CGDirectDisplayID, target: CGDirectDisplayID, occupied: Set<CGDirectDisplayID>,
         fps: Int, cursor: Bool, hdr: Bool, effects: VideoEffects, position: RelativeWindowFrame? = nil,
-        style: PanelStyle = PanelStyle(), presetID: UUID? = nil, detail: CaptureDetail = .automatic
+        style: PanelStyle = PanelStyle(), presetID: UUID? = nil, detail: CaptureDetail = .automatic, linkID: UUID? = nil
     ) throws {
         if kind == .display && (display == 0 || target == display) {
             throw StudioError("Для вывода выберите другой дисплей или плавающее окно.")
@@ -62,6 +63,7 @@ struct CaptureRequest: Identifiable {
         self.style = style
         self.presetID = presetID
         self.detail = detail
+        self.linkID = linkID
     }
 
     func streamConfiguration(size: VideoSize) throws -> SCStreamConfiguration {
@@ -102,13 +104,22 @@ final class CaptureSession: ObservableObject, Identifiable {
     private let receiver: FrameReceiver
     let pointer: PointerRelay
 
+    @Published var cropColor = PointerHighlight.accent
+    @Published var cropWidth: CGFloat = 2
     @Published var style: PanelStyle {
         didSet { style.apply(to: window) }
     }
     @Published private(set) var frozen = false
     @Published private(set) var freezeError: String?
+    private(set) var hasLiveEdits = false
+    var safeToResume: Bool {
+        !frozen && window.isVisible && !window.isMiniaturized && !hasLiveEdits && window.canvas.selector == nil
+    }
     @Published var effects: VideoEffects {
-        didSet { window.updateEffects(effects) }
+        didSet {
+            hasLiveEdits = true
+            window.updateEffects(effects)
+        }
     }
 
     init(
@@ -164,6 +175,7 @@ final class CaptureSession: ObservableObject, Identifiable {
 
     func close(windowIsClosing: Bool = false) {
         pointer.disable()
+        window.canvas.selector?.finish()
         window.delegate = nil
         if !windowIsClosing { window.close() }
         window.canvas.resume()

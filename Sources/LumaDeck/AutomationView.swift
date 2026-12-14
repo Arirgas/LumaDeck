@@ -6,6 +6,7 @@ struct DisplayGroup: Codable, Identifiable {
     var name: String
     var members: Set<String>
     var enabled = true
+    var settings: SyncPlan?
     var matchScale = false
     var matchRate: Bool?
     var matchResolution: Bool?
@@ -78,8 +79,10 @@ struct GroupEditor: View {
                 "Совпадение разрешения в точках",
                 isOn: .init(get: { draft.matchResolution == true }, set: { draft.matchResolution = $0 }))
             Toggle("Совпадение частоты", isOn: .init(get: { draft.matchRate == true }, set: { draft.matchRate = $0 }))
+            GroupTuning(group: $draft)
             HStack {
                 Button("Сохранить группу") {
+                    if draft.settings == nil { draft.settings = SyncPlan() }
                     var list = deck.preferences.extraGroups ?? []
                     if let i = list.firstIndex(where: { $0.id == draft.id }) {
                         list[i] = draft

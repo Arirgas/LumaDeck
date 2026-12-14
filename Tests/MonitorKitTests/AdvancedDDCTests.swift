@@ -201,3 +201,34 @@ final class AdvancedDDCTests: XCTestCase {
         XCTAssertTrue(restored.definitions.isEmpty)
     }
 }
+
+extension AdvancedDDCTests {
+    func testCommandAliasScopedToOneScreenAndOneExplicitValue() throws {
+        var library = DDCLibrary()
+        let feature = DDCFeature(title: "Сцена", command: true, designation: "movie", symbol: "film")
+        let mapping = DDCAssignment(code: 0x87, start: 0, end: 40)
+        try library.save(feature, mapping: mapping, on: "A", reading: mid)
+        let command = try NamedDDC(name: "@movie", key: "A", library: library)
+        XCTAssertEqual(command.code, .sharpness)
+        try command.validate(40, reading: mid)
+        XCTAssertThrowsError(try command.validate(30, reading: mid))
+        XCTAssertThrowsError(try command.validate(40, reading: Reading(current: 10, maximum: 30)))
+        XCTAssertThrowsError(try NamedDDC(name: "@movie", key: "B", library: library))
+        XCTAssertThrowsError(
+            try library.save(
+                DDCFeature(title: "Duplicate", designation: "movie"), mapping: mapping, on: "B", reading: mid))
+        XCTAssertThrowsError(
+            try library.save(
+                DDCFeature(title: "Invalid", designation: "../power"), mapping: mapping, on: "A", reading: mid))
+        let inactive = DDCAssignment(code: 0x87, start: 0, end: 40, enabled: false)
+        try library.save(feature, mapping: inactive, on: "A", reading: mid)
+        XCTAssertThrowsError(try NamedDDC(name: "@movie", key: "A", library: library))
+    }
+
+    func testOlderDefinitionsDecodeWithoutNewFields() throws {
+        let legacy = Data(#"{"id":"10000000-0000-0000-0000-000000000000","title":"A","toggle":true}"#.utf8)
+        let feature = try JSONDecoder().decode(DDCFeature.self, from: legacy)
+        XCTAssertEqual(feature.kind, 1)
+        XCTAssertNil(feature.designation)
+    }
+}

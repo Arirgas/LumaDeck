@@ -70,6 +70,14 @@ extension Deck {
                     binding: preferences.keyBindings?[item.id.uuidString]
                         ?? KeyBinding(code: kVK_ANSI_D, enabled: false), control: item.id))
         }
+        for item in preferences.actions ?? [] {
+            let target = available.first { $0.key == item.target }?.name
+            list.append(
+                KeyAction(
+                    id: item.id.uuidString, label: item.label + (target.map { " · " + $0 } ?? ""),
+                    binding: preferences.keyBindings?[item.id.uuidString]
+                        ?? KeyBinding(code: kVK_ANSI_1, enabled: false)))
+        }
         return list
     }
     func selectPointerDisplay() {
@@ -84,35 +92,77 @@ extension Deck {
 }
 struct KeyEditor: View {
     @EnvironmentObject var deck: Deck
-    private func setting<T>(_ key: WritableKeyPath<KeyBinding, T>, for action: KeyAction) -> Binding<T> {
+    @State private var conflictID: String?
+    @State private var conflictText = ""
+
+    private func assignment(_ action: KeyAction) -> Binding<KeyBinding> {
         Binding(
-            get: { action.binding[keyPath: key] },
-            set: { new in
-                var value = action.binding
-                value[keyPath: key] = new
+            get: { deck.preferences.keyBindings?[action.id] ?? action.binding },
+            set: { candidate in
+                if candidate.enabled && !ShortcutInput.supported(candidate) {
+                    conflictText = "Запишите новое сочетание с ⌃, ⌥ или ⌘."
+                    conflictID = action.id
+                    return
+                }
+                if let other = ShortcutInput.conflict(candidate, id: action.id, among: deck.keyActions) {
+                    conflictText = "Сочетание " + ShortcutInput.label(candidate) + " занято действием «" + other + "»."
+                    conflictID = action.id
+                    return
+                }
+                conflictID = nil
                 var list = deck.preferences.keyBindings ?? [:]
-                list[action.id] = value
+                list[action.id] = candidate
                 deck.preferences.keyBindings = list
-                deck.registerKeys()
+                if !ShortcutRecorder.isRecording { deck.registerKeys() }
             })
     }
+
     var body: some View {
         if deck.preferences.shortcuts {
             Toggle("Управлять экраном под указателем", isOn: deck.flag(\.followPointer))
-            ForEach(deck.keyActions) { action in
+            Text(
+                "Нажмите поле и введите сочетание с ⌃, ⌥ или ⌘. F1–F20 можно назначить отдельно. Esc отменяет запись, Delete снимает назначение."
+            )
+            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            CustomActionEditor()
+            let actions = deck.keyActions
+            ForEach(actions) { action in
+                let value = assignment(action)
                 HStack {
-                    Toggle(action.label, isOn: setting(\.enabled, for: action)).lineLimit(1)
+                    Toggle(action.label, isOn: value.enabled).lineLimit(1).help(action.label)
                     Spacer()
-                    Picker("Модификаторы", selection: setting(\.modifier, for: action)) {
-                        ForEach(KeyBinding.modifiers, id: \.1) { e in Text(e.0).tag(e.1) }
-                    }.labelsHidden().frame(width: 96)
-                    Picker("Клавиша", selection: setting(\.code, for: action)) {
-                        ForEach(KeyBinding.keys, id: \.1) { e in Text(e.0).tag(e.1) }
-                    }.labelsHidden().frame(width: 68)
+                    ShortcutRecorder(binding: value)
+                    Menu {
+                        Picker("Модификаторы", selection: value.modifier) {
+                            if ShortcutInput.functions.contains(action.binding.code) {
+                                Text("Без модификаторов").tag(0)
+                            }
+                            ForEach(ShortcutInput.modifiers, id: \.1) { entry in Text(entry.0).tag(entry.1) }
+                        }
+                        Picker("Клавиша", selection: value.code) {
+                            ForEach(ShortcutInput.keys, id: \.1) { entry in
+                                Text(entry.0).tag(entry.1).disabled(
+                                    action.binding.modifier == 0 && !ShortcutInput.functions.contains(entry.1))
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Выбрать вручную")
+                }
+                if conflictID == action.id {
+                    Label(conflictText, systemImage: "exclamationmark.triangle")
+                        .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                } else if let other = ShortcutInput.conflict(action.binding, id: action.id, among: actions) {
+                    Label(
+                        "Сочетание повторяется у «\(other)». Оба назначения приостановлены.",
+                        systemImage: "exclamationmark.triangle"
+                    )
+                    .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                 }
             }
             Button("Вернуть стандартные сочетания") {
-                deck.preferences.keyBindings = nil; deck.registerKeys()
+                conflictID = nil; deck.preferences.keyBindings = nil; deck.registerKeys()
             }.buttonStyle(.link)
         }
         Divider()

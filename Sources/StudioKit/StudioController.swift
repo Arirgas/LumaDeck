@@ -52,6 +52,12 @@ public final class StudioController: NSObject, ObservableObject {
     private var nextNumber = 1
     private var associationState = AssociationState()
     private var recheckAssociations: Task<Void, Never>?
+    /// The host owns the normal preview/rollback transaction for an existing mirror pair.
+    public var onReapplyMirror: ((CGDirectDisplayID, CGDirectDisplayID) -> Void)?
+    private var routes: [CGDirectDisplayID: PresentationRoute] = [:]
+    private var suspended = Set<UUID>()
+    private var recovery = RecoveryWindow()
+    private var retries: [UUID: Task<Void, Never>] = [:]
     public var onAssociatedDisplays: (([VirtualConfiguration]) -> Void)? {
         didSet {
             if onAssociatedDisplays != nil {
@@ -79,6 +85,8 @@ public final class StudioController: NSObject, ObservableObject {
     @objc private func stopInteraction(_ note: Notification) {
         streamTask?.cancel()
         streamQueue.removeAll()
+        for retry in retries.values { retry.cancel() }
+        retries.removeAll()
         for session in sessions { session.pointer.disable() }
     }
 
@@ -87,9 +95,10 @@ public final class StudioController: NSObject, ObservableObject {
         let keys = Set(linkTargets.map(\.key.identity))
         return savedDisplays.filter { item in
             guard let link = item.options?.link else { return item.autoConnect }
-            let present = keys.contains(link.display.identity)
+            let present = !keys.isDisjoint(with: link.identities)
             if link.rule != .manual { return link.rule.needed(present: present) }
-            return item.autoConnect && (present || (!link.matchAspect && link.presentation == .desktop))
+            return item.autoConnect
+                && (present || (!link.matchAspect && link.orientationOnly != true && link.presentation == .desktop))
         }
     }
 
@@ -108,8 +117,7 @@ public final class StudioController: NSObject, ObservableObject {
 
     private func linked(_ setup: VirtualConfiguration) -> LinkTarget? {
         guard let link = setup.options?.link else { return nil }
-        let matching = linkTargets.filter { $0.key.identity == link.display.identity }
-        return matching.count == 1 ? matching.first : nil
+        return link.target(in: linkTargets)
     }
 
     public func mirrorTarget(for setup: VirtualConfiguration) -> CGDirectDisplayID? {
@@ -125,6 +133,7 @@ public final class StudioController: NSObject, ObservableObject {
         for id in remove { removeVirtualDisplay(id) }
         let requested = action.connect.filter { !isConnected($0) }
         if !requested.isEmpty { onAssociatedDisplays?(requested) }
+        updatePresentations()
     }
     public var isStreaming: Bool { !sessions.isEmpty }
     var supportsVirtual: Bool { LDVirtualPanel.isSupported }
@@ -168,7 +177,10 @@ public final class StudioController: NSObject, ObservableObject {
             if link.rule == .absent && target != nil {
                 throw StudioError("Для этого режима связанный экран должен быть отключён.")
             }
-            if target == nil && (link.rule == .present || link.presentation != .desktop || link.matchAspect) {
+            if target == nil
+                && (link.rule == .present || link.presentation != .desktop || link.matchAspect
+                    || link.orientationOnly == true)
+            {
                 throw StudioError(
                     "Подключите связанный дисплей «\(link.display.label)» и убедитесь, что macOS распознала его.")
             }
@@ -204,26 +216,26 @@ public final class StudioController: NSObject, ObservableObject {
                 throw StudioError("macOS не подтвердила HDR виртуального дисплея. Попробуйте создать обычный экран.")
             }
         }
-        if item.configuration.options?.link?.presentation == .stream {
-            guard let target = linked(item.configuration), !busy,
-                !occupied.contains(target.id), CGDisplayMirrorsDisplay(target.id) == 0,
-                CGDisplayMirrorsDisplay(id) == 0
-            else {
-                throw StudioError("Для трансляции нужны свободные независимые экраны. Отключите видеоповтор.")
-            }
-            guard CGPreflightScreenCaptureAccess() else {
-                throw StudioError("Сначала дайте LumaDeck доступ к записи экрана в настройках конфиденциальности.")
-            }
-            let req = try CaptureRequest(
-                kind: .display, display: id, target: target.id, occupied: occupied,
-                fps: 60, cursor: true, hdr: false, effects: VideoEffects())
-            pending = req
-            startDisplay(id, request: req, allowPrompt: false)
+        guard let link = item.configuration.options?.link, link.presentation != .desktop else { return }
+        guard let target = linked(item.configuration) else {
+            throw StudioError("Связанный дисплей отключён. Повторите подключение.")
         }
+        if link.presentation == .stream {
+            try startLinkedVideo(item, target: target)
+        } else if CGDisplayMirrorsDisplay(target.id) != id {
+            throw StudioError("Связанный дисплей не подтвердил видеоповтор.")
+        }
+        // Only confirmed virtual screens may initiate a later presentation.
+        routes[id] = PresentationRoute(destination: target.id)
     }
 
     public func removeVirtualDisplay(_ id: CGDirectDisplayID) {
         guard virtualDisplayIDs.contains(id) else { return }
+        routes.removeValue(forKey: id)
+        if let key = panels.first(where: { $0.id == id })?.configuration.id {
+            suspended.remove(key)
+            retries.removeValue(forKey: key)?.cancel()
+        }
         stopCaptures(using: id)
         panels.removeAll { $0.id == id }
         registrations.removeValue(forKey: id)
@@ -232,6 +244,9 @@ public final class StudioController: NSObject, ObservableObject {
     public func stopAll() {
         recheckAssociations?.cancel()
         onAssociatedDisplays = nil
+        onReapplyMirror = nil
+        routes.removeAll()
+        suspended.removeAll()
         stopPreview()
         panels.removeAll()
         registrations.removeAll()
@@ -244,9 +259,15 @@ public final class StudioController: NSObject, ObservableObject {
         guard onAssociatedDisplays != nil else { return }
         scheduleStreams()
         recheckAssociations = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 1200000000)
-            guard !Task.isCancelled else { return }
-            self?.evaluateAssociations()
+            try? await Task.sleep(for: .seconds(1.2))
+            for _ in 0..<90 {
+                guard !Task.isCancelled, let self else { return }
+                if self.mayStartAutomaticStreams() && !self.busy {
+                    self.evaluateAssociations()
+                    if self.mayStartAutomaticStreams() && !self.busy { return }
+                }
+                try? await Task.sleep(for: .milliseconds(350))
+            }
         }
     }
 
@@ -271,6 +292,11 @@ public final class StudioController: NSObject, ObservableObject {
                 if let target = screens.first(where: { $0.studioID == request.targetID }) {
                     sessions.first { $0.id == request.id }?.window.setFrame(target.frame, display: true)
                 } else {
+                    if let id = request.linkID, let stream = sessions.first(where: { $0.request.id == request.id }),
+                        !stream.safeToResume
+                    {
+                        suspended.insert(id)
+                    }
                     stop(request.id)
                     previewError = "Экран для вывода отключён."
                 }
@@ -387,6 +413,13 @@ public final class StudioController: NSObject, ObservableObject {
                 try? await live.stream.stopCapture()
                 return
             }
+            if let configuration = request.linkID {
+                guard let owner = panels.first(where: { $0.configuration.id == configuration }),
+                    owner.id == request.sourceID, linked(owner.configuration)?.id == request.targetID
+                else {
+                    throw StudioError("Назначение связанного показа изменилось. Запустите показ повторно.")
+                }
+            }
             sessions.append(live)
             starting = nil
             pending = nil
@@ -397,8 +430,12 @@ public final class StudioController: NSObject, ObservableObject {
 
     private func fail(_ error: Error, id: UUID) {
         guard pending?.id == id || sessions.contains(where: { $0.id == id }) else { return }
+        let interrupted = sessions.first(where: { $0.id == id })
+        let canRecover = interrupted?.safeToResume ?? false
+        if let key = interrupted?.request.linkID, !canRecover { suspended.insert(key) }
         stop(id)
         previewError = error.localizedDescription
+        if let interrupted, canRecover { recover(interrupted.request) }
     }
 
     private func stopCaptures(using id: CGDirectDisplayID) {
@@ -436,12 +473,23 @@ public final class StudioController: NSObject, ObservableObject {
     public func stopPreview() {
         streamTask?.cancel()
         streamQueue.removeAll()
+        for retry in retries.values { retry.cancel() }
+        retries.removeAll()
         cancelPending()
         for id in sessions.map(\.id) { stop(id) }
     }
 }
 
 extension StudioController: NSWindowDelegate {
+    public func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard NSEvent.modifierFlags.contains(.option), let session = sessions.first(where: { $0.window === sender }),
+            session.request.targetID == 0
+        else { return true }
+        session.pointer.disable()
+        session.window.canvas.selector?.finish()
+        sender.orderOut(nil)
+        return false
+    }
     public func windowDidEndLiveResize(_ notification: Notification) {
         (notification.object as? PreviewPanel)?.snapIfNeeded()
     }
@@ -474,6 +522,139 @@ extension StudioController: SCContentSharingPickerObserver {
             guard let request = pending, pickerRequest == request.id, stream == nil else { return }
             pickerRequest = nil
             await launch(filter: filter, request: request)
+        }
+    }
+}
+
+/// React to a different target, or to the first break of a protected
+/// mirror. Never re-open a rejected confirmation in a notification loop.
+struct PresentationRoute {
+    var destination: CGDirectDisplayID
+    private var awaitingMirror = false
+
+    init(destination: CGDirectDisplayID) { self.destination = destination }
+
+    mutating func change(to next: CGDirectDisplayID?, mirrored: Bool, protect: Bool) -> Bool {
+        let newTarget = next ?? 0
+        let changed = newTarget != destination
+        destination = newTarget
+        if mirrored || changed { awaitingMirror = false }
+        guard newTarget != 0, !mirrored else { return false }
+        if protect, !awaitingMirror {
+            awaitingMirror = true
+            return true
+        }
+        return changed
+    }
+}
+
+struct RecoveryWindow {
+    private var lastRetry: [UUID: Date] = [:]
+
+    mutating func allow(_ id: UUID, now: Date = Date()) -> Bool {
+        lastRetry = lastRetry.filter { now.timeIntervalSince($0.value) < 7 }
+        guard lastRetry[id] == nil else { return false }
+        lastRetry[id] = now
+        return true
+    }
+}
+
+extension StudioController {
+    private func startLinkedVideo(_ panel: VirtualPanel, target: LinkTarget) throws {
+        guard let link = panel.configuration.options?.link, link.presentation == .stream,
+            !busy, CGDisplayIsActive(panel.id) != 0, CGDisplayIsActive(target.id) != 0,
+            CGDisplayMirrorsDisplay(target.id) == 0, CGDisplayMirrorsDisplay(panel.id) == 0,
+            let output = NSScreen.screens.first(where: { $0.studioID == target.id })
+        else { throw StudioError("Для трансляции нужны свободные независимые экраны. Отключите видеоповтор.") }
+        guard CGPreflightScreenCaptureAccess() else {
+            throw StudioError("Сначала дайте LumaDeck доступ к записи экрана в настройках конфиденциальности.")
+        }
+        let request = try (link.video ?? LinkedVideo()).request(
+            source: panel.id, destination: target.id, occupied: occupied,
+            presets: presets, configurationID: panel.configuration.id,
+            supportsHDR: output.maximumPotentialExtendedDynamicRangeColorComponentValue > 1)
+        pending = request
+        startDisplay(panel.id, request: request, allowPrompt: false)
+    }
+
+    private func updatePresentations() {
+        for panel in panels {
+            guard mayStartAutomaticStreams(), !busy else { return }
+            guard let link = panel.configuration.options?.link, var route = routes[panel.id] else { continue }
+            let target = linked(panel.configuration)
+            let isMirror = link.presentation == .mirror
+            let active = isMirror && target.map { CGDisplayMirrorsDisplay($0.id) == panel.id } == true
+            let shouldChange = route.change(
+                to: target?.id, mirrored: active, protect: isMirror && link.protectMirror == true)
+            routes[panel.id] = route
+            guard shouldChange, let target else { continue }
+            if isMirror {
+                if let onReapplyMirror {
+                    onReapplyMirror(panel.id, target.id)
+                } else {
+                    previewError =
+                        "Для восстановления видеоповтора откройте «Расстановка» и выберите источник «\(panel.name)»."
+                }
+            } else if link.presentation == .stream {
+                let current = sessions.filter { $0.request.linkID == panel.configuration.id }
+                if current.contains(where: { $0.request.targetID == target.id }) { continue }
+                if suspended.contains(panel.configuration.id) || current.contains(where: { !$0.safeToResume }) {
+                    previewError =
+                        "Скрытый, изменённый или остановленный кадр не переносится автоматически. Повторите показ вручную."
+                    continue
+                }
+                do {
+                    try startLinkedVideo(panel, target: target)
+                    for item in current { stop(item.id) }
+                } catch { previewError = error.localizedDescription }
+            }
+        }
+    }
+
+    func canResumeLinked(_ panel: VirtualPanel) -> Bool {
+        routes[panel.id] != nil && panel.configuration.options?.link?.presentation == .stream
+            && !sessions.contains { $0.request.linkID == panel.configuration.id } && !busy
+    }
+
+    func resumeLinked(_ panel: VirtualPanel) {
+        guard canResumeLinked(panel), mayStartAutomaticStreams(), let target = linked(panel.configuration) else {
+            previewError = "Подключите связанный дисплей и завершите изменение настроек."
+            return
+        }
+        do {
+            try startLinkedVideo(panel, target: target)
+            suspended.remove(panel.configuration.id)
+            routes[panel.id] = PresentationRoute(destination: target.id)
+            previewError = nil
+        } catch { previewError = error.localizedDescription }
+    }
+
+    private func recover(_ request: CaptureRequest) {
+        guard let id = request.linkID ?? request.presetID, request.kind == .display,
+            request.linkID != nil || presets.contains(where: { $0.id == id && $0.automatic == true }),
+            recovery.allow(id)
+        else { return }
+        retries[id]?.cancel()
+        retries[id] = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, let self else { return }
+            self.retries.removeValue(forKey: id)
+            guard self.mayStartAutomaticStreams(), !self.busy, CGPreflightScreenCaptureAccess(),
+                !self.occupied.contains(request.targetID),
+                !self.sessions.contains(where: { $0.request.presetID == id || $0.request.linkID == id })
+            else { return }
+            self.refreshScreens()
+            if let key = request.linkID {
+                guard let panel = self.panels.first(where: { $0.configuration.id == key }),
+                    let target = self.linked(panel.configuration), self.routes[panel.id]?.destination == target.id,
+                    target.id == request.targetID, panel.id == request.sourceID
+                else { return }
+                do { try self.startLinkedVideo(panel, target: target) } catch {
+                    self.previewError = error.localizedDescription
+                }
+            } else if let item = self.presets.first(where: { $0.id == id && $0.automatic == true }) {
+                self.restore(item, automatic: true)
+            }
         }
     }
 }

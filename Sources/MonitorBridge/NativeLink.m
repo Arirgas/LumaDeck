@@ -21,6 +21,7 @@
 
 @protocol LDLinkDisplay <NSObject>
 + (NSArray *)displays;
++ (void)updateDisplays;
 - (uint32_t)displayId;
 - (uint32_t)connectionSeed;
 - (NSUUID *)UUID;
@@ -57,6 +58,15 @@ static id<LDLinkDisplay> target(uint32_t screen) {
     });
     Class<LDLinkDisplay> type = NSClassFromString(@"CADisplay");
     if (!GETS(type, displays, id)) return nil;
+    // QuartzCore caches the display list per process. A mode or HDR change
+    // performed by Core Graphics need not refresh this process's CA objects.
+    static BOOL refreshing = NO;
+    if (refreshing) return nil;
+    if (GETS(type, updateDisplays, void)) {
+        refreshing = YES;
+        @try { [type updateDisplays]; }
+        @finally { refreshing = NO; }
+    }
     NSArray *all = [type displays];
     if (![all isKindOfClass:NSArray.class]) return nil;
     id<LDLinkDisplay> result = nil;
@@ -71,6 +81,20 @@ static id<LDLinkDisplay> target(uint32_t screen) {
         result = item;
     }
     return result;
+}
+
+int32_t LDMSystemHDR(uint32_t display) {
+    static bool (*supported)(uint32_t);
+    static bool (*enabled)(uint32_t);
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        void *sky = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY | RTLD_LOCAL);
+        if (sky) {
+            supported = dlsym(sky, "SLSDisplaySupportsHDRMode");
+            enabled = dlsym(sky, "SLSDisplayIsHDRModeEnabled");
+        }
+    });
+    return supported && enabled && supported(display) ? (enabled(display) ? 1 : 0) : -1;
 }
 
 static BOOL valid(id<LDLinkMode> m) {
@@ -117,6 +141,7 @@ CFDictionaryRef LDMCopyLinkModes(uint32_t screen, bool list) {
             if (seed != d.connectionSeed || current.internalRepresentation != d.currentMode.internalRepresentation)
                 return NULL;
             NSDictionary *result = @{ @"uuid": d.UUID.UUIDString, @"seed": @(seed), @"product": d.productName,
+                @"skyHDR": @(LDMSystemHDR(screen)),
                 @"current": record(current), @"choices": rows, @"setter": @(writable(d)),
                 @"width": @(current.width), @"height": @(current.height), @"hz": @(current.refreshRate),
                 @"vrr": @(current.isVRR) };
@@ -136,6 +161,8 @@ bool LDMRequestLinkMode(uint32_t screen, CFStringRef uuid, uint32_t seed, uint64
                 return false;
             id<LDLinkMode> current = d.currentMode;
             if (!valid(current) || current.internalRepresentation != expected) return false;
+            int hdr = LDMSystemHDR(screen);
+            if (hdr >= 0 && ![current.hdrMode isEqualToString:(hdr ? @"HDR10" : @"SDR")]) return false;
             NSArray *modes = d.availableModes;
             if (![modes isKindOfClass:NSArray.class] || modes.count > 65536) return false;
             id<LDLinkMode> match = nil;

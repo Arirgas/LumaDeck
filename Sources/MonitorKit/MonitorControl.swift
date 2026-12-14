@@ -10,6 +10,39 @@ struct MonitorSnapshot {
     var powerStates: [UInt16] = []
 }
 
+/// Keep the actual reading immediately preceding the write. A previous
+/// UI poll can be seconds old by the time the slider is released.
+struct MonitorChange {
+    let code: VCP
+    let previous: Reading
+    let actual: Reading?
+
+    init(_ code: VCP, value: UInt16, apply: ((Reading) throws -> UInt16) throws -> Reading?) throws {
+        var initial: Reading?
+        actual = try apply { current in
+            initial = current
+            return value
+        }
+        guard let initial else { throw DDCError.noReply }
+        self.code = code
+        previous = initial
+    }
+
+    var linkedLevels: (before: UInt16, after: UInt16, maximum: UInt16)? {
+        guard let actual, code.continuous || code == .mute else { return nil }
+        let mask: UInt16 = code == .mute ? 0xff : .max
+        let before = previous.current & mask
+        let after = actual.current & mask
+        guard before != after else { return nil }
+        if code.continuous {
+            guard actual.maximum == previous.maximum, actual.maximum > 0,
+                max(before, after) <= actual.maximum
+            else { return nil }
+        }
+        return (before, after, actual.maximum)
+    }
+}
+
 /// Serializes blocking DDC work away from Swift's cooperative thread pool.
 /// Reopens the channel for each operation so disconnects do not leave a
 /// long-lived IOAVService handle mapped to a different display.
@@ -23,7 +56,8 @@ public enum MonitorControl {
     /// Reads a named, allow-listed feature. The result is compact JSON in
     /// the device's raw units, including its reported maximum.
     public static func readVCP(_ name: String, for displayID: CGDirectDisplayID) async throws -> String {
-        let code = try VCP.resolve(name)
+        let custom = try NamedDDC.lookup(name, display: displayID)
+        let code = try custom?.code ?? VCP.resolve(name)
         return try await withDisplay(displayID) { channel in
             try code.report(channel.read(code))
         }
@@ -32,9 +66,13 @@ public enum MonitorControl {
     /// The only write path first obtains a valid Get VCP response on this
     /// channel. An input or power switch can disconnect the Mac, so it remains unconfirmed.
     public static func setVCP(_ name: String, value: UInt16, for displayID: CGDirectDisplayID) async throws -> String {
-        let code = try VCP.resolve(name)
+        let custom = try NamedDDC.lookup(name, display: displayID)
+        let code = try custom?.code ?? VCP.resolve(name)
         return try await withDisplay(displayID) { channel in
-            let result = try channel.apply(code) { _ in value }
+            let result = try channel.apply(code) { current in
+                try custom?.validate(value, reading: current)
+                return value
+            }
             return try code.report(result, requested: value)
         }
     }
@@ -92,10 +130,46 @@ public enum MonitorControl {
         }
     }
 
-    static func set(_ code: VCP, value: UInt16, for id: CGDirectDisplayID, edid: EDID) async throws -> Reading? {
+    public static var linkedControls: [(name: String, title: String)] {
+        (VCP.basic + VCP.advanced + VCP.tv + VCP.sixAxis).filter { $0.continuous || $0 == .mute }.map {
+            ($0.name, $0.label)
+        }
+    }
+
+    public struct LinkedReading: Sendable {
+        fileprivate let code: VCP
+        fileprivate let reading: Reading
+        fileprivate let display: CGDirectDisplayID
+        fileprivate let baseEDID: Data
+        public var current: UInt16 { code == .mute ? reading.current & 255 : reading.current }
+        public var maximum: UInt16 { reading.maximum }
+    }
+
+    public static func linkedReading(_ name: String, for id: CGDirectDisplayID) async throws -> LinkedReading {
+        guard linkedControls.contains(where: { $0.name == name }) else { throw DDCError.unknownFeature }
+        let code = try VCP.resolve(name)
+        return try await withDisplay(id) { channel in
+            LinkedReading(
+                code: code, reading: try channel.read(code), display: id, baseEDID: channel.edid.data.prefix(128))
+        }
+    }
+
+    /// Abort a delayed group write if either the sink or the knob changed
+    /// after the group calculated its relative adjustment.
+    public static func applyLinked(_ expected: LinkedReading, value: UInt16) async throws {
+        try await withDisplay(expected.display) { channel in
+            guard channel.edid.data.prefix(128) == expected.baseEDID else { throw DDCError.offline }
+            _ = try channel.apply(expected.code) { current in
+                guard current == expected.reading else { throw DDCError.unconfirmed }
+                return value
+            }
+        }
+    }
+
+    static func set(_ code: VCP, value: UInt16, for id: CGDirectDisplayID, edid: EDID) async throws -> MonitorChange {
         try await withDisplay(id) { channel in
             guard channel.edid.data.prefix(128) == edid.data.prefix(128) else { throw DDCError.offline }
-            return try channel.apply(code) { _ in value }
+            return try MonitorChange(code, value: value) { try channel.apply(code, value: $0) }
         }
     }
 

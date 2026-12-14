@@ -21,7 +21,8 @@ struct PanelStyle: Codable {
     var snap = false
 
     @MainActor func apply(to window: PreviewPanel) {
-        guard window.styleMask.contains(.titled) else { return }
+        guard window.styleMask.contains(.titled), !window.styleMask.contains(.fullScreen), !window.changingFullScreen
+        else { return }
         window.level = level.level
         window.hasShadow = shadow
         window.isMovable = !lock

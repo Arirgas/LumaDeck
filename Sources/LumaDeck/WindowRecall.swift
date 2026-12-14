@@ -254,7 +254,9 @@ private enum WindowAccess {
 
     static func collect(_ apps: [WindowOwner], salt: UUID) -> [ActiveWindow] {
         var result: [ActiveWindow] = []
-        for app in apps {
+        // AppKit forbids crossing into our own accessibility tree from
+        // this background worker, even when AX permission is granted.
+        for app in apps where app.id > 0 && app.id != getpid() {
             guard AXIsProcessTrusted() else { return [] }
             let client = AXUIElementCreateApplication(app.id)
             AXUIElementSetMessagingTimeout(client, 0.18)
@@ -295,7 +297,9 @@ private enum WindowAccess {
     }
 
     static func apply(_ move: MovedWindow) -> (matched: Bool, undo: MovedWindow?) {
-        guard editable(move.handle), let original = frame(move.handle), close(move.before, original) else {
+        var owner: pid_t = 0
+        guard AXUIElementGetPid(move.handle, &owner) == .success, owner > 0, owner != getpid(),
+              editable(move.handle), let original = frame(move.handle), close(move.before, original) else {
             return (false, nil)
         }
         if close(original, move.after) { return (true, nil) }

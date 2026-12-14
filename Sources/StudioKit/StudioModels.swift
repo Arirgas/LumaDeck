@@ -44,7 +44,7 @@ struct VirtualMode: Equatable {
     }
 }
 
-enum CaptureDetail: Int, CaseIterable, Codable {
+enum CaptureDetail: Int, CaseIterable, Codable, Sendable {
     case automatic = 0, compact = 1280, hd = 1920, qhd = 2560, ultra = 3840, native = 8192
     var description: String {
         switch self {

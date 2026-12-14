@@ -13,4 +13,6 @@ BOOL LLSetNightStrength(float strength);
 NSString * _Nullable LLProfileSlot(CGDirectDisplayID display);
 NSString * _Nullable LLCurrentICC(CGDirectDisplayID display, NSString *slot);
 BOOL LLSetICCProfile(CGDirectDisplayID display, NSString *slot, NSURL * _Nullable profile);
+NSNumber * _Nullable LLAmbientLux(void);
+NSNumber * _Nullable LLExternalHDR(CGDirectDisplayID display);
 NS_ASSUME_NONNULL_END

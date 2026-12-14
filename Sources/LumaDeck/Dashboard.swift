@@ -71,7 +71,9 @@ struct Dashboard: View {
         } else if let screen = deck.current {
             if deck.page == .monitor {
                 if !screen.builtin { LinkDetails(displayID: screen.id).id(screen.id) }
-                MonitorView(displayID: screen.id)
+                MonitorView(displayID: screen.id) { name, previous, level, limit in
+                    deck.propagateHardware(from: screen, name: name, previous: previous, level: level, limit: limit)
+                }
             } else if deck.page == .overrides {
                 OverridesView(displayID: screen.id)
             } else if screen.active && screen.mirroredBy == 0 {
@@ -170,6 +172,11 @@ struct Confirmation: View {
         VStack(spacing: 16) {
             Image(systemName: "display").font(.system(size: 31)).foregroundStyle(Color.lagoon)
             Text("Оставить изменения?").font(.title3.bold())
+            if let label = deck.sceneLabel {
+                Text(label).font(.headline).lineLimit(2)
+                Text("Отмена остановит профиль. Принятые шаги сохранятся.").font(.caption).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            }
             Text("Возврат к предыдущим настройкам через \(deck.remaining) с")
                 .monospacedDigit().foregroundStyle(.secondary)
             HStack(spacing: 12) {

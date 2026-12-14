@@ -3,7 +3,7 @@ import Foundation
 
 /// Encoded sRGB values. Core Image expects RGBA floats with red changing fastest.
 /// The file's input domain is mapped with CIColorMatrix ahead of the cube.
-struct LiveCube: Sendable {
+struct LiveCube: Sendable, Codable {
     let name: String
     let size: Int
     let data: Data
@@ -42,7 +42,7 @@ struct LiveCube: Sendable {
     }
 }
 
-enum LiveStyle: String, CaseIterable, Sendable {
+enum LiveStyle: String, CaseIterable, Sendable, Codable {
     case plain = "Без стилизации", relief = "Рельеф", edges = "Контуры", edgeWork = "Гравюра"
     case sketch = "Эскиз", comic = "Комикс", mono = "Монохром", noir = "Нуар", sepia = "Сепия"
     case invert = "Инверсия", book = "Бумага", poster = "Постеризация", vignette = "Виньетка"
@@ -106,7 +106,7 @@ enum LiveStyle: String, CaseIterable, Sendable {
     }
 }
 
-struct LiveImage: Sendable {
+struct LiveImage: Sendable, Codable {
     static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
     var style = LiveStyle.plain
     var strength = 0.5

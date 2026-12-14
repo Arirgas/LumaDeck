@@ -41,11 +41,25 @@ public struct LightView: View {
                     step: 0.01, value: percent(settings.brightness), showsReset: false)
                 slider("Затемнение", \.dimming, 0...0.9, step: 0.01, value: percent(settings.dimming))
 
+                ScreenshotOptions()
                 if controller.supportsBoost(id) {
                     Divider()
                     slider(
                         "Усиление XDR", \.boost, 1...controller.gainLimit(id), step: 0.01, value: factor(settings.boost)
                     )
+                    Toggle(
+                        "Поддерживать готовность EDR",
+                        isOn: Binding(
+                            get: { controller.standby(id) }, set: { controller.prepareEDR($0, for: id) })
+                    )
+                    .toggleStyle(.switch).controlSize(.small)
+                    if controller.standby(id) {
+                        Text(
+                            "Светлая точка в углу запрашивает запас EDR даже при 1,00×. Это ускоряет переход к усилению и расходует энергию."
+                        )
+                        .foregroundStyle(.secondary).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    }
+                    ReferenceView(model: controller.reference, controller: controller, id: id).id(id)
                     if controller.gainLimit(id) < 2 {
                         HStack {
                             Text("Предел после проверки белого · " + factor(controller.gainLimit(id)))
@@ -54,7 +68,7 @@ public struct LightView: View {
                     }
                     HStack(spacing: 8) {
                         Label("Эксперимент", systemImage: "flask")
-                        if settings.boost > 1 {
+                        if settings.boost > 1 || controller.standby(id) {
                             Spacer()
                             TimelineView(.periodic(from: .now, by: 1)) { _ in
                                 Text("Запас EDR сейчас  " + factor(controller.availableHeadroom(id)))
@@ -78,6 +92,7 @@ public struct LightView: View {
             }
 
             NativeLightView(controller: controller, id: id, adjustNits: adjustNits, changePreset: changePreset)
+            LightingEnvironmentView(model: controller.environment, id: id).id(id)
             PanelControlsView(controller: controller, controls: controller.panelControls, id: id).id(id)
 
             section("Баланс белого", symbol: "thermometer.medium") {

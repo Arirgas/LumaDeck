@@ -2,7 +2,7 @@ import AppKit
 import Combine
 import Metal
 
-private extension NSScreen {
+extension NSScreen {
     var lightDisplayID: CGDirectDisplayID? {
         (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
     }
@@ -17,7 +17,9 @@ private final class ScreenLight {
     let id: CGDirectDisplayID
     private var table: TableSession
     private var shade: EffectPanel?
+    var roomDimming = 0.0
     private var marker: HeadroomRequest?
+    private(set) var standby = false
     private var warmupFrames = 0
     private var lastGain = 1.0
     private(set) var hasHardware = false
@@ -52,12 +54,13 @@ private final class ScreenLight {
     }
 
     func syncShade(_ screen: NSScreen) {
-        let opacity =
+        let base =
             hasHardware && minimum > 0
             ? CombinedBrightness(level: settings.brightness, minimum: minimum, extra: settings.dimming).opacity
             : settings.shadeOpacity(hardware: hasHardware)
+        let opacity = RoomCurve.combined(base, roomDimming)
         guard opacity > 0 else {
-            shade?.orderOut(nil)
+            shade?.removeEffect()
             shade = nil
             return
         }
@@ -66,7 +69,7 @@ private final class ScreenLight {
         panel.backgroundColor = .black
         panel.alphaValue = opacity
         if panel.frame != screen.frame { panel.setFrame(screen.frame, display: false) }
-        if !panel.isVisible { panel.orderFrontRegardless() }
+        if !panel.isVisible { panel.showEffect() }
     }
 
     func setMinimum(_ value: Double) {
@@ -116,6 +119,7 @@ private final class ScreenLight {
             return
         }
         if marker == nil { marker = HeadroomRequest(screen: screen) }
+        if ScreenshotPause.shared.paused { return }
         guard marker?.present(on: screen) == true else {
             disableBoost("Metal не смог запустить усиление.")
             return
@@ -132,15 +136,34 @@ private final class ScreenLight {
         }
     }
 
+    func prepare(_ enabled: Bool) {
+        standby = enabled
+        if !enabled && settings.boost == 1 { stopMarker() }
+    }
+
+    func maintain(on screen: NSScreen) {
+        guard standby, settings.boost == 1, !ScreenshotPause.shared.paused else { return }
+        guard ![.serious, .critical].contains(ProcessInfo.processInfo.thermalState) else {
+            prepare(false)
+            message = "Готовность EDR отключена из-за нагрева."
+            return
+        }
+        if marker == nil { marker = HeadroomRequest(screen: screen) }
+        if marker?.present(on: screen) != true {
+            prepare(false)
+            message = "Metal не подтвердил готовность EDR."
+        }
+    }
+
     private func disableBoost(_ reason: String) {
+        standby = false
         stopMarker()
         message = reason
         updateCurve(gain: 1)
     }
 
     private func stopMarker() {
-        marker?.stop()
-        marker = nil
+        if !standby { marker?.stop(); marker = nil }
         warmupFrames = 0
         settings.boost = 1
     }
@@ -167,9 +190,10 @@ private final class ScreenLight {
     }
 
     func reset() {
+        standby = false
         setMinimum(0)
         stopMarker()
-        shade?.orderOut(nil)
+        shade?.removeEffect()
         shade = nil
         let brightness = settings.brightness
         settings = LightSettings()
@@ -186,6 +210,8 @@ public final class LightController: ObservableObject {
     @Published private var lights: [CGDirectDisplayID: ScreenLight] = [:]
     let desktopProfiles = DesktopProfiles()
     let live = LiveDesktop()
+    let environment = LightingEnvironment()
+    let reference = WhiteReference()
     let panelControls = PanelControls()
     @Published private var calibration: [CGDirectDisplayID: Double] = [:]
     private var timer: AnyCancellable?
@@ -193,6 +219,14 @@ public final class LightController: ObservableObject {
     private lazy var metalAvailable = MTLCreateSystemDefaultDevice() != nil
 
     public init() {
+        environment.applyDimming = { [weak self] id, level in
+            guard let light = self?.lights[id], let screen = NSScreen.forLight(id), light.roomDimming != level else {
+                return
+            }
+            light.roomDimming = level
+            light.syncShade(screen)
+        }
+        environment.controlsChanged = { [weak self] in self?.objectWillChange.send() }
         refresh()
         let center = NSWorkspace.shared.notificationCenter
         for event in [
@@ -213,6 +247,8 @@ public final class LightController: ObservableObject {
         for id in Set(lights.keys).subtracting(current) {
             live.stop(id, clear: true)
             panelControls.restore(id)
+            if reference.id == id { reference.stop() }
+            environment.clear(id)
             calibration[id] = nil
             desktopProfiles.restore(id)
             lights.removeValue(forKey: id)?.reset()
@@ -257,6 +293,13 @@ public final class LightController: ObservableObject {
     }
 
     public func gainLimit(_ id: CGDirectDisplayID) -> Double { calibration[id] ?? 2 }
+    func standby(_ id: CGDirectDisplayID) -> Bool { lights[id]?.standby == true }
+    func prepareEDR(_ on: Bool, for id: CGDirectDisplayID) {
+        guard !on || supportsBoost(id) else { return }
+        objectWillChange.send()
+        lights[id]?.prepare(on)
+        updateTimer()
+    }
     public func minimumBrightness(_ id: CGDirectDisplayID) -> Double { lights[id]?.minimum ?? 0 }
 
     public func setMinimumBrightness(_ level: Double, for id: CGDirectDisplayID) {
@@ -293,6 +336,7 @@ public final class LightController: ObservableObject {
             panelControls.restoreLevel(id)
         }
         if next.boost > 1 {
+            if reference.id == id { reference.stop() }
             next.boost = min(next.boost, gainLimit(id))
             live.stop(id)
         }
@@ -303,10 +347,12 @@ public final class LightController: ObservableObject {
     /// Clear the overlay, boost and color changes. Leave explicit panel settings alone.
     public func reset(_ id: CGDirectDisplayID) {
         objectWillChange.send()
+        if reference.id == id { reference.stop() }
         live.cancelStart()
         live.stop(id, clear: true)
         panelControls.restore(id)
         desktopProfiles.restore(id)
+        environment.clear(id)
         lights[id]?.reset()
         updateTimer()
     }
@@ -314,6 +360,8 @@ public final class LightController: ObservableObject {
     public func restoreAll() {
         timer = nil
         live.stopAll(clear: true)
+        reference.stop()
+        environment.reset()
         panelControls.restoreAll()
         objectWillChange.send()
         desktopProfiles.restoreAll()
@@ -322,15 +370,18 @@ public final class LightController: ObservableObject {
 
     private func suspendEffects() {
         live.stopAll()
+        reference.stop()
+        environment.reset()
         panelControls.restoreAll()
         desktopProfiles.restoreAll()
+        for light in lights.values { light.prepare(false) }
         for (id, light) in lights where light.settings.boost > 1 || light.settings.hasColor {
             reset(id)
         }
     }
 
     private func updateTimer() {
-        guard lights.values.contains(where: { $0.settings.boost > 1 }) else {
+        guard lights.values.contains(where: { $0.settings.boost > 1 || $0.standby }) else {
             timer = nil
             return
         }
@@ -341,7 +392,16 @@ public final class LightController: ObservableObject {
     }
 
     private func tick() {
-        for (id, light) in lights where light.settings.boost > 1 {
+        for (id, light) in lights where light.settings.boost > 1 || light.standby {
+            if light.settings.boost == 1 {
+                guard let screen = NSScreen.forLight(id), supportsBoost(id), CGDisplayIsAsleep(id) == 0 else {
+                    prepareEDR(false, for: id)
+                    continue
+                }
+                light.maintain(on: screen)
+                if !light.standby { objectWillChange.send() }
+                continue
+            }
             guard let screen = NSScreen.forLight(id), supportsBoost(id), CGDisplayIsAsleep(id) == 0 else {
                 reset(id)
                 continue

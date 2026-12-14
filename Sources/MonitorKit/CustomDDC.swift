@@ -6,6 +6,26 @@ struct DDCFeature: Identifiable, Codable, Equatable {
     var id = UUID()
     var title = ""
     var toggle = false
+    var command: Bool?
+    var designation: String?
+    var symbol: String?
+
+    var kind: Int {
+        get { command == true ? 2 : (toggle ? 1 : 0) }
+        set { command = newValue == 2; toggle = newValue == 1 }
+    }
+
+    var icon: String {
+        if let symbol, !symbol.isEmpty, NSImage(systemSymbolName: symbol, accessibilityDescription: nil) != nil {
+            return symbol
+        }
+        return ["slider.horizontal.3", "switch.2", "button.programmable"][kind]
+    }
+
+    static func validName(_ alias: String) -> Bool {
+        guard let first = alias.utf8.first, (97...122).contains(first), alias.utf8.count <= 32 else { return false }
+        return alias.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95 }
+    }
 }
 
 struct DDCAssignment: Codable, Equatable {
@@ -48,6 +68,18 @@ struct DDCLibrary: Codable {
             !feature.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
             feature.title.count <= 48, feature.title.rangeOfCharacter(from: .controlCharacters) == nil
         else {
+            throw DDCError.invalidValue
+        }
+        if let alias = feature.designation {
+            guard DDCFeature.validName(alias),
+                !definitions.contains(where: { $0.id != feature.id && $0.designation == alias })
+            else {
+                throw OverrideError(
+                    "Для CLI нужно уникальное имя до 32 знаков. Начните со строчной латинской буквы. Допускаются цифры, дефис и подчёркивание."
+                )
+            }
+        }
+        if let icon = feature.symbol, icon.utf8.count > 96 || icon.rangeOfCharacter(from: .controlCharacters) != nil {
             throw DDCError.invalidValue
         }
         if let index = definitions.firstIndex(where: { $0.id == feature.id }) {
@@ -101,7 +133,9 @@ struct CustomDDC: View {
                             change(code, $0)
                         }
                         .id("\(revision)-\(code.hex)-\(link.start)-\(link.end)")
-                        .help("\(code.label) · \(code.hex) · \(link.start)–\(link.end)")
+                        .help(
+                            "\(code.label) · \(code.hex) · \(link.start)–\(link.end)"
+                                + (feature.designation.map { " · @" + $0 } ?? ""))
                     } else {
                         Text(feature.title).lineLimit(1)
                         Spacer()
@@ -167,8 +201,12 @@ private struct ConfiguredControl: View {
 
     var body: some View {
         let value = draft ?? mapping.position(reading.current)
+        Image(systemName: definition.icon).frame(width: 18).foregroundStyle(.secondary)
         Text(definition.title).frame(maxWidth: 145, alignment: .leading).lineLimit(1)
-        if definition.toggle {
+        if definition.command == true {
+            Spacer()
+            Button("Применить · \(mapping.end)") { commit(mapping.end) }.disabled(reading.current == mapping.end)
+        } else if definition.toggle {
             Spacer()
             if ![mapping.start, mapping.end].contains(reading.current) {
                 Text("Сейчас \(reading.current)").foregroundStyle(.secondary)
@@ -236,9 +274,19 @@ private struct DDCCustomEditor: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Регулятор DDC/CI").font(.headline)
             TextField("Название", text: $feature.title)
-            Picker("Тип", selection: $feature.toggle) {
-                Text("Ползунок").tag(false)
-                Text("Переключатель").tag(true)
+            HStack {
+                Image(systemName: feature.icon).frame(width: 18)
+                TextField(
+                    "Значок SF Symbols",
+                    text: Binding(get: { feature.symbol ?? "" }, set: { feature.symbol = $0.isEmpty ? nil : $0 }))
+            }
+            TextField(
+                "Имя CLI без @ (необязательно)",
+                text: Binding(get: { feature.designation ?? "" }, set: { feature.designation = $0.isEmpty ? nil : $0 }))
+            Picker("Тип", selection: $feature.kind) {
+                Text("Ползунок").tag(0)
+                Text("Переключатель").tag(1)
+                Text("Кнопка").tag(2)
             }.pickerStyle(.segmented)
             Picker("Команда", selection: $code) {
                 ForEach(codes, id: \.self) { Text("\($0.label) · \($0.hex)").tag($0) }
@@ -251,17 +299,21 @@ private struct DDCCustomEditor: View {
             if let reading = readings[code] {
                 Text("Сейчас \(reading.current) · максимум \(reading.maximum)").foregroundStyle(.secondary)
             }
-            HStack {
-                Text(feature.toggle ? "Выкл." : "Слева")
-                TextField("Начало", text: $start)
-                Text(feature.toggle ? "Вкл." : "Справа")
-                TextField("Конец", text: $end)
+            if feature.command == true {
+                LabeledContent("Значение кнопки") { TextField("Значение", text: $end).frame(width: 90) }
+            } else {
+                HStack {
+                    Text(feature.toggle ? "Выкл." : "Слева")
+                    TextField("Начало", text: $start)
+                    Text(feature.toggle ? "Вкл." : "Справа")
+                    TextField("Конец", text: $end)
+                }
+                Text(
+                    "Задайте два разных значения в пределах шкалы монитора. Для обратной шкалы укажите большее значение первым."
+                )
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            Text(
-                "Задайте два разных значения в пределах шкалы монитора. Для обратной шкалы укажите большее значение первым."
-            )
-            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if !feature.toggle {
+            if feature.kind == 0 {
                 HStack {
                     Text("Возврат к")
                     TextField("Не задано", text: $neutral)
@@ -284,9 +336,10 @@ private struct DDCCustomEditor: View {
 
     private func submit() {
         feature.title = feature.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if feature.command == true { start = UInt16(end) == 0 ? "1" : "0" }
         guard !feature.title.isEmpty, feature.title.count <= 48,
             let a = UInt16(start), let b = UInt16(end), let reading = readings[code],
-            feature.toggle || neutral.isEmpty || UInt16(neutral) != nil
+            feature.kind != 0 || neutral.isEmpty || UInt16(neutral) != nil
         else {
             error = "Введите название до 48 знаков и целые значения."
             return
@@ -296,9 +349,46 @@ private struct DDCCustomEditor: View {
                 feature,
                 DDCAssignment(
                     code: code.rawValue, start: a, end: b,
-                    sensitivity: feature.toggle ? 0 : sensitivity, neutral: feature.toggle ? nil : UInt16(neutral)),
+                    sensitivity: feature.kind != 0 ? 0 : sensitivity, neutral: feature.kind != 0 ? nil : UInt16(neutral)
+                ),
                 reading)
             dismiss()
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+struct NamedDDC {
+    let code: VCP
+    let definition: DDCFeature
+    let mapping: DDCAssignment
+
+    init(name: String, key: String, library: DDCLibrary) throws {
+        let designation = String(name.dropFirst())
+        let matches = library.definitions.filter { $0.designation == designation }
+        guard name.hasPrefix("@"), DDCFeature.validName(designation), matches.count == 1,
+            let feature = matches.first, let assigned = library.mapping(feature, on: key), assigned.enabled,
+            let parameter = VCP(rawValue: assigned.code), parameter.continuous
+        else { throw DDCError.unknownFeature }
+        definition = feature
+        mapping = assigned
+        code = parameter
+    }
+
+    static func lookup(_ name: String, display: CGDirectDisplayID) throws -> Self? {
+        guard name.hasPrefix("@") else { return nil }
+        let device = try OverrideDevice(display)
+        try device.requireCurrent()
+        guard let data = UserDefaults.standard.data(forKey: "LumaDeck.customDDC.v1"),
+            let library = try? JSONDecoder().decode(DDCLibrary.self, from: data)
+        else { throw DDCError.unknownFeature }
+        return try Self(name: name, key: device.uuid, library: library)
+    }
+
+    func validate(_ value: UInt16, reading: Reading) throws {
+        guard mapping.valid(reading),
+            (min(mapping.start, mapping.end)...max(mapping.start, mapping.end)).contains(value),
+            !definition.toggle || value == mapping.start || value == mapping.end,
+            definition.command != true || value == mapping.end
+        else { throw DDCError.invalidValue }
     }
 }

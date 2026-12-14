@@ -64,11 +64,15 @@ extension LightController {
     }
     @discardableResult public func setTrueTone(_ value: Bool) -> Bool {
         guard trueTone() != nil else { return false }
-        return LLSetTrueTone(value)
+        let changed = LLSetTrueTone(value)
+        if changed { environment.release("tone") }
+        return changed
     }
     @discardableResult public func setNightShift(_ value: Bool) -> Bool {
         guard nightShift() != nil else { return false }
-        return LLSetNightShift(value)
+        let changed = LLSetNightShift(value)
+        if changed { environment.release("night") }
+        return changed
     }
     @discardableResult public func setNightStrength(_ value: Double) -> Bool {
         guard (0...1).contains(value), nightStrength() != nil else { return false }
@@ -156,10 +160,10 @@ struct NativeLightView: View {
                             toggle("Автояркость этого дисплея", key: "ambient") { LLSetAmbient(id, $0) }
                         }
                         if values["tone"] != nil {
-                            toggle("True Tone", key: "tone", setter: LLSetTrueTone)
+                            toggle("True Tone", key: "tone", setter: controller.setTrueTone)
                         }
                         if values["night"] != nil {
-                            toggle("Night Shift", key: "night", setter: LLSetNightShift)
+                            toggle("Night Shift", key: "night", setter: controller.setNightShift)
                         }
                         if let strength = values["strength"]?.doubleValue {
                             let shown = pendingStrength ?? strength
@@ -191,6 +195,7 @@ struct NativeLightView: View {
             }
         }
         .onAppear { read() }
+        .onChange(of: controller.environment.holding) { _, _ in verify(true) }
         .onChange(of: id) { _, _ in
             check?.cancel()
             pendingNits = nil

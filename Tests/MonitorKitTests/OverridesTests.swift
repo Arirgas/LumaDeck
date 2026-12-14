@@ -148,3 +148,24 @@ final class OverridesTests: XCTestCase {
         XCTAssertEqual(output.formats, ["RGB · 10 бит · полный · PQ"])
     }
 }
+
+extension OverridesTests {
+    func testDryRunAlwaysValidatesIdentityAndRestoresOriginalBytes() throws {
+        let source = try sample()
+        let candidate = try EDIDEditor.edited(
+            source, constraints: .init(rgbOnly: true, eightBit: true, hideHDR: true, name: "Preview"))
+        let text = try MonitorControl.previewEDID(original: source, candidate: candidate)
+        let trial = try JSONDecoder().decode(EDIDTrial.self, from: Data(text.utf8))
+        XCTAssertTrue(trial.restoredCopy)
+        XCTAssertGreaterThan(trial.changedBytes, 0)
+        XCTAssertEqual(trial.changedBlocks, [0, 1])
+        XCTAssertFalse(text.contains("Preview"))
+        XCTAssertEqual(source, try sample())
+        XCTAssertEqual(try EDIDTrial(original: source, candidate: source).changedBytes, 0)
+        var invalid = candidate
+        invalid[12] ^= 1
+        XCTAssertThrowsError(try EDIDTrial(original: source, candidate: EDIDEditor.checksums(invalid)))
+        XCTAssertThrowsError(try EDIDTrial(original: invalid, candidate: source))
+        XCTAssertThrowsError(try EDIDTrial(original: source, candidate: Data(candidate.dropLast())))
+    }
+}

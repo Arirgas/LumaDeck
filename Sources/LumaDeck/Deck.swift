@@ -38,6 +38,7 @@ struct SceneProfile: Identifiable, Codable {
     let map: [Mapping]
     let light: [String: LightSettings]
     var date = Date()
+    var appearance: [String: PanelAppearance]?
 }
 
 struct Preferences: Codable {
@@ -60,6 +61,7 @@ struct Preferences: Codable {
     var accessories: [Accessory]?
     var extraGroups: [DisplayGroup]?
     var rules: [SceneRule]?
+    var actions: [CustomAction]?
     var keyBindings: [String: KeyBinding]?
     var hudStyle: String?
     var hudLocation: String?
@@ -94,6 +96,8 @@ struct Preferences: Codable {
         }
     }
     @Published var remaining = 0
+    @Published var sceneLabel: String?
+    var playback: ProfilePlayback?
     @Published var busy = false
     @Published var loginStatus: SMAppService.Status = .notRegistered
     @Published var profiles: [ICCFile] = []
@@ -103,6 +107,7 @@ struct Preferences: Codable {
     var showPrompt: (Bool) -> Void = { _ in }
     var hud: (String, String, Double?) -> Void = { _, _, _ in }
     let curtains = Curtains()
+    let actions = ActionContext()
     let windows = WindowRecall()
     let integrations = IntegrationHub()
     var showRemote: (Screen) -> Void = { _ in }
@@ -113,9 +118,10 @@ struct Preferences: Codable {
     let mixer = AudioMixer()
     let console = HTTPConsole()
     private var followedLevel: Double?
+    private var followedNits: Double?
     private var followedKeys = Set<String>()
     private var followingTimer: AnyCancellable?
-    private var stopped = false
+    private(set) var stopped = false
     private var handledConnection = false
     let light = LightController()
     let studio = StudioController()
@@ -161,16 +167,30 @@ struct Preferences: Codable {
         MonitorControl.coordinateChanges { [weak self] in
             self.map { !$0.stopped && $0.remaining == 0 && !$0.busy } ?? false
         }
+        studio.onReapplyMirror = { [weak self] source, destination in
+            guard let self, !self.stopped, !self.locked, self.studio.virtualDisplayIDs.contains(source),
+                !self.studio.virtualDisplayIDs.contains(destination)
+            else { return }
+            self.refresh()
+            guard let virtual = self.available.first(where: { $0.id == source && $0.isCurrent }),
+                let target = self.screens.first(where: { $0.id == destination && $0.isCurrent && $0.inUse }),
+                target.mirroredBy != source
+            else { return }
+            self.mirror(target, source: virtual)
+        }
         studio.mayStartAutomaticStreams = { [weak self] in self.map { !$0.locked && !$0.stopped } ?? false }
         windows.mayRestore = { [weak self] in self.map { !$0.locked && !$0.stopped } ?? false }
         windows.changed(screens)
         integrations.start(self)
         queueProtection()
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.sessionDidResignActiveNotification).sink {
+            [weak self] _ in self?.actions.cancel()
+        }.store(in: &subscriptions)
         installRules()
         startFollowing()
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)
             .sink { [weak self] _ in
-                self?.curtains.clear(); self?.integrations.lifecycle(.sleep)
+                self?.actions.cancel(); self?.curtains.clear(); self?.integrations.lifecycle(.sleep)
             }.store(in: &subscriptions)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in self?.nextVirtual() }
         let config = NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
@@ -208,6 +228,7 @@ struct Preferences: Codable {
         light.refresh()
         if !stopped { syncTools() }
         if connectionEvent && !stopped {
+            actions.cancel()
             windows.changed(screens); handledConnection = false; curtains.clear(); processChange()
         }
         let connected = Set(available.map(\.key))
@@ -255,7 +276,10 @@ struct Preferences: Codable {
         let named = activeGroup(screen)
         let group = named?.members ?? preferences.group
         if (named != nil || preferences.sync) && group.contains(screen.key) {
-            let members = available.filter { group.contains($0.key) }
+            let members = available.filter {
+                group.contains($0.key) && activeGroup($0)?.id == named?.id
+                    && (named?.plan.receives($0.key, from: screen.key) ?? true)
+            }
             guard Set(members.map(\.key)).count == members.count else {
                 if reportConflict { message = "Не удалось синхронизировать экраны с одинаковыми идентификаторами." }
                 return []
@@ -266,26 +290,56 @@ struct Preferences: Codable {
     }
 
     func adjust(_ value: Double, _ path: WritableKeyPath<LightSettings, Double>, _ screen: Screen) {
-        let members = targets(screen)
-        let syncNits = syncByNits(screen)
-        if path == \.brightness, syncNits, members.count > 1 {
+        let syncPlan = activeGroup(screen)?.plan ?? SyncPlan()
+        let behavior = syncPlan.behavior(linkName(path))
+        let members = behavior == .separate ? [screen] : targets(screen)
+        let old = light.settings(screen.id)[keyPath: path]
+        guard screen.isCurrent, !members.isEmpty, value.isFinite else { return }
+        if path == \.brightness {
+            let previous = syncByNits(screen) ? light.nits(screen.id) : nil
             light.setBrightness(min(1, max(0, value)), for: screen.id)
-            if let level = light.nits(screen.id) {
-                for target in members where target.id != screen.id && target.isCurrent {
-                    if !light.setNits(level, for: target.id) { light.setBrightness(value, for: target.id) }
-                }
-                return
-            }
+            shareBrightness(from: screen, old: old, oldNits: previous, with: members)
+            return
         }
         for target in members where target.isCurrent {
-            if path == \.brightness {
-                light.setBrightness(min(1, max(0, value)), for: target.id)
-            } else {
-                if path == \.boost && !light.supportsBoost(target.id) { continue }
-                var settings = light.settings(target.id)
-                settings[keyPath: path] = value
-                light.apply(settings, for: target.id)
+            let value =
+                screen.id == target.id
+                ? value
+                : behavior.matched(
+                    from: old, to: value, range: limits(path, screen),
+                    current: light.settings(target.id)[keyPath: path], limits: limits(path, target),
+                    normalized: syncPlan.normalized)
+            if path == \.boost && !light.supportsBoost(target.id) { continue }
+            var settings = light.settings(target.id)
+            settings[keyPath: path] = value
+            light.apply(settings, for: target.id)
+        }
+    }
+
+    private func shareBrightness(from source: Screen, old: Double, oldNits: Double?, with members: [Screen]) {
+        let plan = activeGroup(source)?.plan ?? SyncPlan()
+        let behavior = plan.behavior("Яркость")
+        let level = light.brightness(source.id)
+        let nits = syncByNits(source) ? light.nits(source.id) : nil
+        for peer in members where peer.id != source.id && peer.isCurrent && behavior != .separate {
+            if let nits {
+                if behavior == .level, light.setNits(nits, for: peer.id) { continue }
+                if behavior == .delta, let oldNits, let now = light.nits(peer.id),
+                    light.setNits(max(0, now + nits - oldNits), for: peer.id)
+                {
+                    continue
+                }
             }
+            let value = behavior.matched(
+                from: old, to: level, range: limits(\.brightness, source), current: light.brightness(peer.id),
+                limits: limits(\.brightness, peer), normalized: plan.normalized)
+            light.setBrightness(value, for: peer.id)
+        }
+        // Do not feed a just-sent delta back through the built-in panel timer.
+        if preferences.followBuiltIn == true, let panel = members.first(where: { $0.builtin && $0.isCurrent }) {
+            followedLevel = light.brightness(panel.id)
+            followedNits = syncByNits(panel) ? light.nits(panel.id) : nil
+            followedKeys = Set(targets(panel, reportConflict: false).filter { $0.id != panel.id }.map(\.key))
         }
     }
 
@@ -305,7 +359,7 @@ struct Preferences: Codable {
         lastAutoTemp = t
     }
 
-    func save(_ name: String) {
+    func save(_ name: String, color: Bool = false, rotation: Bool = false) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, !locked else { return }
         let map = Mapping.snapshot(screens)
@@ -315,7 +369,17 @@ struct Preferences: Codable {
         }
         var state: [String: LightSettings] = [:]
         for screen in available { state[screen.key] = light.settings(screen.id) }
-        preferences.profiles.insert(.init(name: name, map: map, light: state), at: 0)
+        var extras: [String: PanelAppearance]?
+        if color || rotation {
+            guard !available.contains(where: { light.hasTemporaryProfile($0.id) }) else {
+                message = "Сначала завершите примерку ICC."; return
+            }
+            extras = Dictionary(
+                uniqueKeysWithValues: available.map {
+                    ($0.key, PanelAppearance(screen: $0, color: color, rotation: rotation))
+                })
+        }
+        preferences.profiles.insert(.init(name: name, map: map, light: state, appearance: extras), at: 0)
         registerKeys()
     }
 
@@ -346,10 +410,9 @@ struct Preferences: Codable {
         if syncScale || syncResolution || syncRate {
             for peer in targets(screen) where peer.id != screen.id {
                 guard let current = peer.current else { continue }
-                let matching = ModeMatching.synchronized(
-                    to: mode, widthMM: CGDisplayScreenSize(screen.id).width,
-                    current: current, peerWidthMM: CGDisplayScreenSize(peer.id).width, among: peer.modes,
-                    resolution: syncResolution, scale: syncScale, frequency: syncRate)
+                let matching = eligibleMode(
+                    from: screen, mode: mode, peer: peer, group: group, resolution: syncResolution, scale: syncScale,
+                    frequency: syncRate)
                 if let matching, matching != current {
                     plan.append(Mapping(key: peer.key, mode: matching, origin: Position(peer.bounds.origin)))
                 } else if matching == nil {
@@ -361,11 +424,27 @@ struct Preferences: Codable {
             message = "Нет изменений. Проверьте состав группы и доступные режимы."
             return
         }
-        tryMap(plan, arrange: false)
+        tryMap(plan, arrange: false) { [weak self] in self?.updateProtections(plan) }
+    }
+    private func updateProtections(_ plan: [Mapping]) {
+        for item in plan {
+            guard let m = item.mode, var policy = preferences.displayOptions?[item.key] else { continue }
+            if policy.size != nil { policy.size = m.size }
+            if policy.rate != nil { policy.rate = m.hundredths }
+            preferences.displayOptions?[item.key] = policy
+        }
     }
 
     func apply(_ profile: SceneProfile) {
         guard !locked else { return }
+        if profile.appearance != nil {
+            message = nil
+            do {
+                playback = try ProfilePlayback(profile, live: Screen.all())
+                advanceScene(true)
+            } catch { message = error.localizedDescription }
+            return
+        }
         if ModeMatching.sameLayout(profile.map, Mapping.snapshot(screens)) {
             applyLight(profile); return
         }
@@ -395,7 +474,7 @@ struct Preferences: Codable {
         tryMap(map)
     }
 
-    private func tryMap(_ map: [Mapping], arrange: Bool = true, onKeep: @escaping () -> Void = {}) {
+    func tryMap(_ map: [Mapping], arrange: Bool = true, onKeep: @escaping () -> Void = {}) {
         guard !locked else { return }
         message = nil
         do {
@@ -430,9 +509,15 @@ struct Preferences: Codable {
         Task {
             defer { busy = false }
             var created: UInt32?
+            var fallback: ([Mapping], DisplayRollback)?
             do {
                 let live = Screen.all()
                 if let mirror { _ = try DisplaySafety.checked(mirror, in: live) }
+                let original = Mapping.snapshot(live)
+                try Mapping.validate(original, available: Set(original.map(\.key)))
+                let bounds = Dictionary(uniqueKeysWithValues: live.filter(\.inUse).map { ($0.key, $0.bounds) })
+                let recovery = try DisplayRollback(before: original, changing: original, arrange: true)
+                fallback = (original, recovery)
                 let virtual = try studio.createVirtualDisplay(
                     width: width, height: height, refresh: hz, retina: retina, configuration: configuration)
                 created = virtual
@@ -448,19 +533,31 @@ struct Preferences: Codable {
                 guard let source, let mode = source.current else {
                     throw DisplayError("macOS не зарегистрировала новый экран. Попробуйте меньший размер или частоту.")
                 }
+                // Quartz may mirror any previously independent physical panel
+                // automatically. Restore its exact mode and origin before presenting
+                // the new screen. Do not disturb an unrelated hot-plug.
                 if let mirror {
-                    let target = try DisplaySafety.checked(mirror, in: screens)
-                    guard mode.size.isHiDPI else { throw DisplayError("macOS не предоставила режим HiDPI.") }
-                    if target.mirroredBy != virtual {
-                        let map = [
-                            Mapping(key: source.key, mode: mode, origin: Position(mirror.bounds.origin)),
-                            Mapping(
-                                key: target.key, mode: nil, origin: Position(mirror.bounds.origin), mirror: source.key),
-                        ]
-                        try Changes.apply(map, screens: screens, preview: true)
-                    }
-                    selected = virtual
+                    _ = try DisplaySafety.checked(mirror, in: screens)
+                    guard mode.size.isHiDPI || !retina else { throw DisplayError("macOS не предоставила режим HiDPI.") }
                 }
+                let now = Mapping.snapshot(screens)
+                guard Set(now.map(\.key)) == Set(original.map(\.key)).union([source.key]) else {
+                    throw DisplayError("Во время создания изменился состав дисплеев.")
+                }
+                if mirror != nil || VirtualLayout.needsRepair(previous: original, now: now, virtual: source.key) {
+                    let plan = try VirtualLayout.adding(
+                        key: source.key, mode: mode, to: original, bounds: bounds, mirroring: mirror?.key)
+                    try Changes.apply(plan, screens: screens, preview: true)
+                    try await Task.sleep(nanoseconds: 500_000_000)
+                    refresh()
+                    guard let current = screens.first(where: { $0.key == source.key }), current.active,
+                        current.mirroredBy == 0,
+                        original.filter({ $0.key != mirror?.key && $0.mirror == nil }).allSatisfy({ item in
+                            self.available.contains(where: { $0.key == item.key })
+                        })
+                    else { throw DisplayError("macOS не подтвердила независимые рабочие столы.") }
+                }
+                selected = virtual
                 confirm {
                     guard source.isCurrent else { throw DisplayError("Виртуальный экран отключён.") }
                     try self.studio.validateVirtualDisplay(virtual)
@@ -468,13 +565,15 @@ struct Preferences: Codable {
                         throw DisplayError("Система не подтвердила видеоповтор.")
                     }
                 } undo: {
-                    // Releasing the virtual display tears down its mirror set.
-                    // Do not write a physical layout while the set is disappearing.
                     self.studio.removeVirtualDisplay(virtual)
                     self.selected = previousSelection
+                    self.checkReleasedDisplay(virtual, original: original, recovery: recovery)
                 }
             } catch {
-                if let created { studio.removeVirtualDisplay(created) }
+                if let created {
+                    studio.removeVirtualDisplay(created);
+                    if let (prior, undo) = fallback { checkReleasedDisplay(created, original: prior, recovery: undo) }
+                }
                 autoVirtualQueue.removeAll(); pendingAutoDisplay = nil
                 refresh()
                 message = error.localizedDescription
@@ -482,6 +581,22 @@ struct Preferences: Codable {
         }
     }
 
+    private func checkReleasedDisplay(_ id: UInt32, original: [Mapping], recovery: DisplayRollback) {
+        Task { [weak self] in
+            for _ in 0..<18 {
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                guard let self, !self.stopped, !self.locked else { return }
+                if CGDisplayIsOnline(id) != 0 { continue }
+                let latest = Mapping.snapshot(Screen.all())
+                guard Set(latest.map(\.key)) == Set(original.map(\.key)), latest.count == original.count else { return }
+                if !ModeMatching.sameLayout(original, latest) {
+                    do { try recovery.restore() } catch { self.message = error.localizedDescription }
+                }
+                self.refresh()
+                return
+            }
+        }
+    }
     private func setConnection(
         _ screen: Screen, enabled: Bool, preview: Bool,
         confirming: Bool = false
@@ -684,10 +799,13 @@ struct Preferences: Codable {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) { [weak self] in self?.queueProtection() }
             }
             for s in screens where s.hdr >= 0 && lastHDR[s.key] != s.hdr {
-                if let original = lastHDR[s.key], original >= 0 { offerColor(s) }
+                if let original = lastHDR[s.key], original >= 0, playback?.profile.appearance?[s.key]?.icc == nil {
+                    offerColor(s)
+                }
                 lastHDR[s.key] = s.hdr
             }
         }
+        if playback != nil { advanceScene(keep) }
         if let item = pendingAutoDisplay {
             pendingAutoDisplay = nil
             if keep && studio.isConnected(item) {
@@ -700,6 +818,7 @@ struct Preferences: Codable {
 
     func stop() {
         stopped = true
+        actions.cancel()
         curtains.clear()
         followingTimer?.cancel()
         protectionTask?.cancel(); autoVirtualQueue.removeAll()
@@ -718,24 +837,21 @@ extension Deck {
         Binding(get: { self.preferences[keyPath: key] ?? false }, set: { self.preferences[keyPath: key] = $0 })
     }
 
-    private func activeGroup(_ screen: Screen) -> DisplayGroup? {
+    func activeGroup(_ screen: Screen) -> DisplayGroup? {
         preferences.extraGroups?.first { $0.enabled && $0.members.contains(screen.key) }
     }
     private func syncByNits(_ screen: Screen) -> Bool {
         activeGroup(screen)?.syncNits ?? preferences.syncNits ?? false
     }
     func adjustNits(_ value: Double, _ screen: Screen) {
-        let members = targets(screen)
-        guard !members.isEmpty, screen.isCurrent, light.setNits(value, for: screen.id) else {
+        let members = activeGroup(screen)?.plan.behavior("Яркость") == .separate ? [screen] : targets(screen)
+        let old = light.brightness(screen.id)
+        let previous = light.nits(screen.id)
+        guard !members.isEmpty, screen.isCurrent, value.isFinite, light.setNits(value, for: screen.id) else {
             message = "Панель не приняла значение яркости в нитах."
             return
         }
-        let fraction = light.brightness(screen.id)
-        for peer in members where peer.id != screen.id && peer.isCurrent {
-            if !syncByNits(screen) || !light.setNits(value, for: peer.id) {
-                light.setBrightness(fraction, for: peer.id)
-            }
-        }
+        shareBrightness(from: screen, old: old, oldNits: previous, with: members)
     }
 
     func create(_ configuration: VirtualConfiguration) {
@@ -846,19 +962,23 @@ extension Deck {
             [weak self] _ in
             guard let self, !self.locked, let source = self.available.first(where: { $0.builtin }), source.isCurrent
             else { return }
+            guard self.activeGroup(source)?.plan.behavior("Яркость") != .separate else {
+                self.followedLevel = nil; return
+            }
             let peers = self.targets(source).filter { $0.id != source.id && $0.isCurrent }
             guard !peers.isEmpty else { self.followedLevel = nil; return }
             self.light.refresh()
             guard self.light.hasHardware(source.id) else { return }
             let level = self.light.brightness(source.id), keys = Set(peers.map(\.key))
             guard keys != self.followedKeys || abs(level - (self.followedLevel ?? -1)) > 0.004 else { return }
+            let previous = self.followedLevel
+            let previousNits = self.followedNits
+            let newSet = keys != self.followedKeys
             self.followedLevel = level
             self.followedKeys = keys
-            let nits = self.syncByNits(source) ? self.light.nits(source.id) : nil
-            for peer in peers {
-                if let nits, self.light.setNits(nits, for: peer.id) { continue }
-                self.light.setBrightness(max(0.01, level), for: peer.id)
-            }
+            self.followedNits = self.syncByNits(source) ? self.light.nits(source.id) : nil
+            if self.activeGroup(source)?.plan.behavior("Яркость") == .delta && (previous == nil || newSet) { return }
+            self.shareBrightness(from: source, old: previous ?? level, oldNits: previousNits, with: peers)
         }
     }
 
@@ -897,6 +1017,10 @@ extension Deck {
                 }
                 fire(.disconnect)
             }
+        }
+        if !locked, !handledConnection, preferences.onConnection == nil || oldKeys == newKeys {
+            let plan = observedPeers(before, after)
+            if !plan.isEmpty { tryMap(plan, arrange: false) { [weak self] in self?.updateProtections(plan) } }
         }
         queueProtection()
     }

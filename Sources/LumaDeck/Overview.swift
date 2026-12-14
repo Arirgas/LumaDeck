@@ -305,7 +305,7 @@ struct ColorControls: View {
                 deck.adjust(value, path, screen)
             }, adjustNits: { level in deck.adjustNits(level, screen) },
             changePreset: { deck.changePreset(screen, index: $0) },
-            filterTargets: { deck.targets(screen, reportConflict: false).filter(\.isCurrent).map(\.id) })
+            filterTargets: { deck.filters(for: screen) })
     }
 }
 

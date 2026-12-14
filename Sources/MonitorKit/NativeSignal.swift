@@ -78,6 +78,10 @@ struct LinkInventory {
             let record = data["current"] as? [String: Any], let active = LinkMode(record),
             let entries = data["choices"] as? [[String: Any]]
         else { return nil }
+        if let hdr = data["skyHDR"] as? Int, hdr >= 0, hdr != (active.color.eotf == 2 ? 1 : 0) {
+            // A stale QuartzCore currentMode must never become a rollback target.
+            return nil
+        }
         uuid = key
         seed = generation
         vrr = variable
@@ -137,6 +141,7 @@ struct SignalInfo {
     let registryID: UInt64
     var settings: [FrameSetting: Bool] = [:]
     var link: LinkInventory?
+    var detached: DetachedSignal?
     var timings: [PreferredTiming] = []
 
     init?(timing: [String: Any], registryID: UInt64 = 0) {
@@ -259,8 +264,7 @@ struct SignalInfo {
 
 extension SignalInfo {
     func report() throws -> String {
-        func details(_ mode: LinkMode) -> [String: Any] {
-            let format = mode.color
+        func details(_ format: SignalColor) -> [String: Any] {
             return [
                 "encoding": ["RGB", "YCbCr420", "YCbCr422", "YCbCr444"][format.encoding],
                 "bits": format.bits, "range": format.range == 0 ? "full" : "limited",
@@ -269,9 +273,19 @@ extension SignalInfo {
         }
         var result: [String: Any] = [
             "width": width, "height": height, "refreshHz": hz,
-            "driverFormats": formats, "options": link?.choices.map(details) ?? [],
+            "driverFormats": formats, "options": link?.choices.map { details($0.color) } ?? [],
         ]
-        if let link { result["current"] = details(link.current); result["vrr"] = link.vrr }
+        if let link {
+            result["current"] = details(link.current.color)
+            result["vrr"] = link.vrr
+        } else if let detached {
+            result["current"] = details(detached.current)
+            result["vrr"] = detached.variable
+            result["detectedOptions"] = detached.detected.map(details)
+            result["readOnly"] = true
+            result["source"] = "native-link"
+            result["notice"] = DetachedSignal.notice
+        }
         if let value = settings[.dither] { result["dither"] = value }
         if let value = settings[.uniformity] { result["uniformity"] = value }
         return String(
@@ -284,8 +298,15 @@ extension MonitorControl {
     @MainActor public static func signalReport(_ id: CGDirectDisplayID) throws -> String {
         let device = try OverrideDevice(id)
         try device.requireCurrent()
-        guard let info = SignalInfo.read(for: device) else {
+        guard var info = SignalInfo.read(for: device) else {
             throw OverrideError("Драйвер не передал данные о сигнале.")
+        }
+        if !device.builtin, info.link == nil, let bytes = DetachedSignal.request(id) {
+            try device.requireCurrent()
+            if let fresh = SignalInfo.read(for: device) {
+                info = fresh
+                if fresh.link == nil { info.detached = DetachedSignal(bytes, driver: fresh, hdr: LDMSystemHDR(id)) }
+            }
         }
         return try info.report()
     }

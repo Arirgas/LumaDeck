@@ -104,7 +104,8 @@ final class ExternalDisplayTests: XCTestCase {
         defer { panel.orderOut(nil) }
         try await Task.sleep(nanoseconds: 100_000_000)
         XCTAssertEqual(panel.screen?.deviceDescription[.init("NSScreenNumber")] as? UInt32, s.id)
-        let available = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+        guard #available(macOS 14.4, *) else { throw XCTSkip("Own-process filtering requires macOS 14.4") }
+        let available = try await SCShareableContent.currentProcess
         let own = try XCTUnwrap(
             available.windows.first {
                 $0.owningApplication?.processID == getpid() && $0.windowID == CGWindowID(panel.windowNumber)
@@ -127,6 +128,33 @@ final class ExternalDisplayTests: XCTestCase {
         let old = try XCTUnwrap(s.current)
         let new = try XCTUnwrap(s.variants(old.size).first { abs($0.hz - 60) < 0.2 })
         try XCTSkipUnless(old.hz > 100 && s.hdr == 0)
+        try await preview(s, old: old, new: new)
+    }
+
+    @MainActor func testScaledDesktop() async throws {
+        let s = try display("resolution")
+        let old = try XCTUnwrap(s.current)
+        try XCTSkipUnless(old.size == PixelSize(1920, 1080, 3840, 2160) && old.hz == 120 && s.hdr == 0)
+        guard let new = s.modes.first(where: { $0.size == PixelSize(2560, 1440, 5120, 2880) && $0.hz == 120 }) else {
+            throw XCTSkip("No 2560×1440 HiDPI at 120 Hz")
+        }
+        try await preview(s, old: old, new: new)
+    }
+
+    @MainActor func testSingleDensity() async throws {
+        let s = try display("density")
+        let old = try XCTUnwrap(s.current)
+        try XCTSkipUnless(old.size == PixelSize(1920, 1080, 3840, 2160) && old.hz == 120 && s.hdr == 0)
+        guard let new = s.modes.first(where: { $0.size == PixelSize(1920, 1080, 1920, 1080) && $0.hz == 120 }) else {
+            throw XCTSkip("No single density mode at 120 Hz")
+        }
+        try await preview(s, old: old, new: new)
+    }
+
+    @MainActor private func preview(_ s: Screen, old: Mode, new: Mode) async throws {
+        try XCTSkipUnless(
+            s.isCurrent && s.mirroredBy == 0
+                && Screen.all().contains(where: { $0.active && $0.builtin && $0.mirroredBy == 0 && $0.isCurrent }))
         let before = Mapping.snapshot(Screen.all())
         let change = [Mapping(key: s.key, mode: new, origin: Position(s.bounds.origin))]
         let rollback = try DisplayRollback(before: before, changing: change, arrange: false)
@@ -135,7 +163,7 @@ final class ExternalDisplayTests: XCTestCase {
         try Changes.apply(change, screens: Screen.all(), preview: true, arrange: false)
         try await Task.sleep(nanoseconds: 2_000_000_000)
         let trial = Screen.all().first { $0.key == s.key }
-        print("REFRESH", old.hz, trial?.current?.hz ?? 0)
+        print("REFRESH", old.hz, trial?.current?.hz ?? 0, "SIZE", trial?.current?.size.detail ?? "-")
         try rollback.restore()
         restored = true
         try await Task.sleep(nanoseconds: 2_000_000_000)
@@ -143,6 +171,8 @@ final class ExternalDisplayTests: XCTestCase {
         print("RESTORED", now.first { $0.key == s.key }?.current?.hz ?? 0)
         XCTAssertTrue(ModeMatching.sameLayout(before, Mapping.snapshot(now)))
         XCTAssertEqual(trial?.current?.hz, new.hz)
+        XCTAssertEqual(trial?.current?.size, new.size)
+        XCTAssertEqual(now.first { $0.key == s.key }?.hdr, s.hdr)
     }
 
     @MainActor func testBriefHDR() async throws {

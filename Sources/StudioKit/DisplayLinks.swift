@@ -41,6 +41,47 @@ struct DisplayLink: Codable, Equatable, Sendable {
     let rule: LinkRule
     let presentation: LinkPresentation
     let matchAspect: Bool
+    var alternatives: [DisplayKey]?
+    var video: LinkedVideo?
+    var protectMirror: Bool?
+    var orientationOnly: Bool?
+
+    var ordered: [DisplayKey] { [display] + (alternatives ?? []) }
+    var identities: Set<String> { Set(ordered.map(\.identity)) }
+
+    func target(in targets: [LinkTarget]) -> LinkTarget? {
+        let matches = Dictionary(grouping: targets, by: { $0.key.identity })
+        for item in ordered {
+            guard let options = matches[item.identity], options.count == 1 else { continue }
+            return options[0]
+        }
+        return nil
+    }
+}
+
+struct LinkedVideo: Codable, Equatable, Sendable {
+    var fps = 60
+    var quality = CaptureDetail.automatic
+    var cursor = true
+    var hdr = false
+    var effectPreset: UUID?
+
+    func request(
+        source: CGDirectDisplayID, destination: CGDirectDisplayID, occupied: Set<CGDirectDisplayID>,
+        presets: [StreamPreset], configurationID: UUID, supportsHDR: Bool
+    ) throws -> CaptureRequest {
+        let preset = presets.first(where: { $0.id == effectPreset })
+        guard effectPreset == nil || preset?.valid == true else {
+            throw StudioError("Шаблон эффектов удалён. Выберите другой шаблон связанной трансляции.")
+        }
+        guard !hdr || supportsHDR else {
+            throw StudioError("У связанного монитора нет запаса EDR. Выключите HDR трансляции.")
+        }
+        return try CaptureRequest(
+            kind: .display, display: source, target: destination, occupied: occupied, fps: fps,
+            cursor: cursor, hdr: hdr, effects: preset?.effects ?? VideoEffects(), detail: quality,
+            linkID: configurationID)
+    }
 }
 
 struct VirtualSize: Codable, Equatable, Hashable, Sendable {
@@ -97,7 +138,14 @@ extension VirtualConfiguration {
             throw StudioError("Проверьте длину списка и диагональ от 0,1 до 1000 дюймов.")
         }
         if let link = options.link {
-            if link.rule == .absent && (link.presentation != .desktop || link.matchAspect) {
+            guard !link.identities.contains(""), link.ordered.count <= 32, link.identities.count == link.ordered.count,
+                (0...200).contains(link.video?.fps ?? 60)
+            else {
+                throw StudioError("Проверьте список дисплеев, дубликаты и частоту трансляции.")
+            }
+            if link.rule == .absent
+                && (link.presentation != .desktop || link.matchAspect || link.orientationOnly == true)
+            {
                 throw StudioError("При обратной привязке отключите видеоповтор, трансляцию и подбор пропорций.")
             }
             if link.presentation == .mirror && !retina {
@@ -113,7 +161,15 @@ extension VirtualConfiguration {
                 throw StudioError("Размер виртуального режима выходит за разрешённые границы.")
             }
             let size: VirtualSize
-            if let shape, options.link?.matchAspect == true { size = try item.matching(shape) } else { size = item }
+            if let shape, options.link?.matchAspect == true {
+                size = try item.matching(shape)
+            } else if let shape, options.link?.orientationOnly == true, shape.width != shape.height,
+                (item.width > item.height) != (shape.width > shape.height)
+            {
+                size = VirtualSize(width: item.height, height: item.width)
+            } else {
+                size = item
+            }
             guard sizes.insert(size).inserted else { continue }
             maxWidth = max(maxWidth, size.width)
             maxHeight = max(maxHeight, size.height)
@@ -151,9 +207,9 @@ struct AssociationState {
         var disconnect = Set<UUID>()
         for entry in entries {
             guard let link = entry.options?.link, link.rule != .manual else { continue }
-            let key = link.display.identity
-            guard known.contains(key) != targets.contains(key) else { continue }
-            if link.rule.needed(present: targets.contains(key)) {
+            let present = !targets.isDisjoint(with: link.identities)
+            guard present != !known.isDisjoint(with: link.identities) else { continue }
+            if link.rule.needed(present: present) {
                 var history = (attempts[entry.id] ?? []).filter { now.timeIntervalSince($0) < 15 }
                 guard history.count < 3 else { continue }
                 history.append(now)

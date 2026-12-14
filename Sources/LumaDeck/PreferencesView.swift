@@ -6,13 +6,22 @@ struct ProfilesView: View {
     @EnvironmentObject var deck: Deck
     @State private var name = ""
     @State private var deleting: SceneProfile?
+    @State private var saveColor = false
+    @State private var saveRotation = false
     var body: some View {
         Surface {
             Text("Сохранить текущие настройки").font(.headline)
             Text(
-                "Профиль запомнит расположение, видеоповтор, разрешения, частоты, яркость и эффекты. Пресеты Apple, ICC и DDC в него не входят."
+                "Профиль запомнит расположение, видеоповтор, разрешения, частоты, яркость и эффекты."
             )
             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Toggle("Сохранить HDR, пресеты Apple и профиль ICC", isOn: $saveColor)
+            Toggle("Сохранить поворот экранов", isOn: $saveRotation)
+            if saveColor || saveRotation {
+                Text(
+                    "Для расширенного профиля нужен тот же комплект дисплеев. Подтверждайте изменения по очереди. При отмене сохранятся принятые шаги, а оставшиеся не выполнятся."
+                ).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             HStack {
                 TextField("Название профиля", text: $name).textFieldStyle(.roundedBorder)
                     .onSubmit { save() }
@@ -27,6 +36,14 @@ struct ProfilesView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(profile.name).lineLimit(1).fontWeight(.medium)
+                            if let items = profile.appearance {
+                                Text(
+                                    [
+                                        items.values.contains { $0.icc != nil } ? "Цвет и HDR" : nil,
+                                        items.values.contains { $0.rotation != nil } ? "Поворот" : nil,
+                                    ].compactMap { $0 }.joined(separator: " · ")
+                                ).font(.caption).foregroundStyle(.secondary)
+                            }
                             Text(
                                 profile.date.formatted(date: .abbreviated, time: .shortened)
                                     + "  ·  Экраны  \(profile.map.count)"
@@ -106,7 +123,7 @@ struct ProfilesView: View {
         GroupEditor()
     }
 
-    private func save() { deck.save(name); name = "" }
+    private func save() { deck.save(name, color: saveColor, rotation: saveRotation); name = "" }
 }
 
 struct PreferencesView: View {
@@ -159,7 +176,7 @@ struct PreferencesView: View {
             HStack {
                 Brand()
                 Spacer()
-                Text("0.3.0  ·  MIT").foregroundStyle(.secondary)
+                Text("0.4.0  ·  MIT").foregroundStyle(.secondary)
             }
             Text(
                 "LumaDeck работает локально. Для трансляции требуется доступ к записи экрана. Виртуальные дисплеи, усиление XDR, DDC и часть режимов зависят от оборудования и версии macOS."

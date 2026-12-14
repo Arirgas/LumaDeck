@@ -173,3 +173,74 @@ final class NativeSignalTests: XCTestCase {
         XCTAssertEqual(actual, .panel(.uniformity, true))
     }
 }
+
+extension NativeSignalTests {
+    func testQuartzAndSkyLightMustAgreeBeforeUse() throws {
+        let info = try driver()
+        var stale = record
+        stale["skyHDR"] = 1
+        XCTAssertNil(inventory(info, stale))
+        stale["skyHDR"] = 0
+        XCTAssertNotNil(inventory(info, stale))
+        stale["hz"] = 60.0
+        XCTAssertNil(inventory(info, stale))
+    }
+
+    func testPersistentProtectionResolvesFreshNativeModeOnlyForExactMatch() throws {
+        let identity = StoredSignal.identity(uuid: token, hardware: MonitorID(vendor: 1, model: 2, serial: 3))
+        var initial = try driver()
+        initial.link = inventory(initial, record)
+        let active = try XCTUnwrap(initial.link?.current)
+        let rule = try XCTUnwrap(StoredSignal(identity: identity, info: initial, color: active.color))
+        let data = try JSONEncoder().encode([rule.key: rule])
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains(token))
+        XCTAssertEqual(StoredSignal.decode(data)[rule.key], rule)
+        XCTAssertTrue(StoredSignal.decode(try JSONEncoder().encode(["wrong": rule])).isEmpty)
+        var live = try driver(registry: 5)
+        var next = record
+        var replacement = current
+        replacement["key"] = UInt64(999)
+        next["current"] = alternative
+        next["choices"] = [replacement, alternative]
+        live.link = inventory(live, next)
+        XCTAssertEqual(rule.resolve(identity: identity, live: live)?.id, 999)
+        XCTAssertNil(rule.resolve(identity: "wrong", live: live))
+        next["vrr"] = true
+        live.link = inventory(live, next)
+        XCTAssertNil(rule.resolve(identity: identity, live: live))
+    }
+}
+
+extension NativeSignalTests {
+    func testFreshProcessReportCannotSupplyWritableModes() throws {
+        let local = try driver()
+        var child = try driver()
+        child.link = inventory(child, record)
+        let bytes = Data(try child.report().utf8)
+        let reading = try XCTUnwrap(DetachedSignal(bytes, driver: local, hdr: 0))
+        XCTAssertEqual(reading.current, child.link?.current.color)
+        XCTAssertEqual(reading.detected.count, 2)
+        var stale = local
+        stale.detached = reading
+        XCTAssertNil(stale.link)
+        let report = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(stale.report().utf8)) as? [String: Any])
+        XCTAssertEqual(report["readOnly"] as? Bool, true)
+        XCTAssertEqual((report["options"] as? [Any])?.count, 0)
+        XCTAssertEqual((report["detectedOptions"] as? [Any])?.count, 2)
+        XCTAssertEqual(report["source"] as? String, "native-link")
+    }
+
+    func testDetachedSignalRejectsMismatchedAndCorruptReports() throws {
+        var child = try driver()
+        child.link = inventory(child, record)
+        let text = try child.report()
+        let bytes = Data(text.utf8)
+        XCTAssertNil(DetachedSignal(bytes, driver: child, hdr: 1))
+        XCTAssertNil(DetachedSignal(bytes, driver: try driver(unsafe: [12]), hdr: 0))
+        XCTAssertNil(
+            DetachedSignal(Data(text.replacingOccurrences(of: "3840", with: "1920").utf8), driver: child, hdr: 0))
+        XCTAssertNil(DetachedSignal(Data(text.replacingOccurrences(of: "120", with: "60").utf8), driver: child, hdr: 0))
+        XCTAssertNil(DetachedSignal(Data(repeating: 32, count: 16385), driver: child, hdr: 0))
+        XCTAssertNil(DetachedSignal(Data("broken".utf8), driver: child, hdr: 0))
+    }
+}

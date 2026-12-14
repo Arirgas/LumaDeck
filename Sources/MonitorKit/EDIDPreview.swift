@@ -17,7 +17,7 @@ import MonitorBridge
         try device.requireCurrent()
         if let data {
             guard data != baseline.data else { throw OverrideError("Новые данные совпадают с текущим EDID.") }
-            try EDIDEditor.validate(data, original: baseline.data)
+            _ = try EDIDTrial(original: baseline.data, candidate: data)
         }
         let current = try await MonitorControl.identification(for: device.id)
         guard current.data == baseline.data else { throw OverrideError("EDID изменился. Обновите показания.") }

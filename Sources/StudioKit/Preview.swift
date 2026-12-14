@@ -199,6 +199,7 @@ final class PreviewCanvas: MTKView {
         command.commit()
     }
 
+    weak var selector: CropSelection?
     weak var pointer: PointerRelay?
     var pictureMenu: (() -> NSMenu?)?
 
@@ -268,6 +269,7 @@ final class PreviewPanel: NSWindow {
     let canvas: PreviewCanvas
     private let nativeAspect: NSSize
     var snapSize = false
+    var changingFullScreen = false
 
     func setPixelScale(_ factor: CGFloat) {
         guard let screen, factor > 0 else { return }
@@ -297,22 +299,34 @@ final class PreviewPanel: NSWindow {
     }
     override var canBecomeKey: Bool { true }
     override func cancelOperation(_ sender: Any?) {
-        if let pointer = canvas.pointer, pointer.mode != .disabled { pointer.disable() } else { close() }
+        if let selector = canvas.selector { selector.finish(); return }
+        if let pointer = canvas.pointer, pointer.mode != .disabled {
+            pointer.disable()
+        } else if styleMask.contains(.fullScreen), !changingFullScreen {
+            toggleFullScreen(nil)
+        } else if !changingFullScreen {
+            close()
+        }
     }
 
     func updateEffects(_ effects: VideoEffects) {
         let rotate = effects.turn.swapsAxes != canvas.effects.turn.swapsAxes
+        let cropChanged = canvas.effects.crop != effects.crop
         canvas.effects = effects
-        guard styleMask.contains(.titled) else { return }
+        guard styleMask.contains(.titled), !styleMask.contains(.fullScreen), !changingFullScreen else { return }
         alphaValue = effects.opacity
         // Fill and stretch allow arbitrary panel aspect ratios. Fit returns
         // to the source ratio on the next resize, to avoid clipping.
         let cropped = effects.crop.visible(in: CGRect(origin: .zero, size: nativeAspect)).size
         let aspect = effects.turn.swapsAxes ? NSSize(width: cropped.height, height: cropped.width) : cropped
         contentAspectRatio = effects.fit == .fit ? aspect : .zero
-        guard rotate else { return }
+        guard rotate || (cropChanged && effects.fit == .fit && styleMask.contains(.resizable)) else { return }
         let oldSize = contentRect(forFrameRect: frame).size
-        let rotated = NSSize(width: oldSize.height, height: oldSize.width)
+        var rotated = NSSize(width: oldSize.height, height: oldSize.width)
+        if cropChanged && effects.fit == .fit {
+            let ratio = max(oldSize.width, oldSize.height) / max(aspect.width, aspect.height)
+            rotated = NSSize(width: aspect.width * ratio, height: aspect.height * ratio)
+        }
         let rect = screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? frame
         let scale = min(1, rect.width / max(1, rotated.width), (rect.height - 44) / max(1, rotated.height))
         let fit = NSSize(width: rotated.width * scale, height: rotated.height * scale)

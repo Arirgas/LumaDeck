@@ -195,7 +195,7 @@ final class HeadroomRequest {
         view.layer = layer
         view.wantsLayer = true
         panel.contentView = view
-        panel.orderFrontRegardless()
+        panel.showEffect()
     }
 
     private static func corner(_ screen: NSScreen) -> NSRect {
@@ -220,5 +220,5 @@ final class HeadroomRequest {
         return true
     }
 
-    func stop() { panel.orderOut(nil) }
+    func stop() { panel.removeEffect() }
 }

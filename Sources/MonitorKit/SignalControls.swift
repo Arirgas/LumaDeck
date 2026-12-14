@@ -53,10 +53,22 @@ import SwiftUI
                             .foregroundStyle(.secondary).font(.callout)
                     }
                 }
+                if let detached = info.detached {
+                    LabeledContent(
+                        "Активный сигнал",
+                        value: detached.current.description + " · " + (detached.current.eotf == 2 ? "HDR10" : "SDR"))
+                    Text(DetachedSignal.notice).font(.callout).foregroundStyle(.orange).fixedSize(
+                        horizontal: false, vertical: true)
+                } else if !device.builtin && info.link == nil {
+                    Text(
+                        "Нет согласованных данных о текущем формате. Нажмите «Перечитать» после завершения смены режима."
+                    )
+                    .font(.callout).foregroundStyle(.secondary)
+                }
                 ForEach(FrameSetting.allCases, id: \.self) { setting in
                     if let state = info.settings[setting], physical {
                         Toggle(setting.title, isOn: Binding(get: { state }, set: { change(.panel(setting, $0), info) }))
-                            .toggleStyle(.switch)
+                            .toggleStyle(.switch).disabled(!device.builtin && info.link == nil)
                     }
                 }
                 if info.settings[.dither] != nil {
@@ -67,10 +79,34 @@ import SwiftUI
                 }
             }
             ForEach([0, 2], id: \.self) { eotf in
-                if let rule = session.active(device, for: eotf) {
+                let active = session.active(device, for: eotf)
+                let stored = session.stored(device, for: eotf)
+                if let color = active?.color ?? stored?.color {
                     HStack {
-                        Image(systemName: "lock")
-                        Text("\(eotf == 0 ? "SDR" : "HDR10") · \(rule.color.description)").lineLimit(2)
+                        Image(systemName: stored == nil ? "lock" : "lock.fill")
+                        VStack(alignment: .leading) {
+                            Text("\(eotf == 0 ? "SDR" : "HDR10") · \(color.description)").lineLimit(2)
+                            if stored != nil {
+                                Text(
+                                    active == nil
+                                        ? "Сохранено · защита приостановлена" : "Сохранено для следующих запусков"
+                                )
+                                .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        if stored == nil {
+                            Button("Запомнить…") {
+                                guard
+                                    confirm(
+                                        "Включать защиту после запуска?",
+                                        "Через 8 секунд после запуска LumaDeck проверит формат и при необходимости восстановит его автоматически. Чтобы пропустить восстановление, удерживайте Shift при запуске."
+                                    )
+                                else { return }
+                                do { try session.remember(device, for: eotf) } catch {
+                                    issue = error.localizedDescription
+                                }
+                            }
+                        }
                         Spacer()
                         Button("Снять защиту") {
                             session.remove(device, eotf: eotf)

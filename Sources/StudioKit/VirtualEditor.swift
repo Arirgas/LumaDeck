@@ -15,6 +15,10 @@ struct VirtualEditor: View {
     @State private var additionalRates = ""
     @State private var diagonal = ""
     @State private var linkedDevice: DisplayKey?
+    @State private var alternatives = [DisplayKey]()
+    @State private var video = LinkedVideo()
+    @State private var protectMirror = false
+    @State private var orientationOnly = false
     @State private var linkRule = LinkRule.manual
     @State private var presentation = LinkPresentation.desktop
     @State private var matchAspect = false
@@ -61,6 +65,9 @@ struct VirtualEditor: View {
                             Text(liveMode(item)).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
+                        if controller.canResumeLinked(item) {
+                            Button("Начать трансляцию") { controller.resumeLinked(item) }
+                        }
                         Button("Отключить") { controller.removeVirtualDisplay(item.id) }
                     }
                 }
@@ -227,23 +234,24 @@ struct VirtualEditor: View {
         DisclosureGroup("Связанный дисплей", isExpanded: $showLinks) {
             VStack(alignment: .leading, spacing: 9) {
                 let targets = controller.linkTargets
+                let remembered = choices(targets)
                 Picker(
                     "Дисплей",
                     selection: Binding(
                         get: { linkedDevice?.identity ?? "" },
                         set: { identity in
-                            linkedDevice = targets.first { $0.key.identity == identity }?.key
+                            linkedDevice = remembered.first { $0.identity == identity }
+                            alternatives.removeAll { $0.identity == identity }
+                            if identity.isEmpty { alternatives.removeAll() }
                         })
                 ) {
                     Text("Без привязки").tag("")
-                    ForEach(targets) { target in
-                        Text(target.key.label + " · " + String(target.id)).tag(target.key.identity)
-                    }
-                    if let selected = linkedDevice, !targets.contains(where: { $0.key.identity == selected.identity }) {
-                        Text(selected.label + " · отключён").tag(selected.identity)
+                    ForEach(remembered, id: \.identity) { target in
+                        Text(label(target, targets)).tag(target.identity)
                     }
                 }
                 if linkedDevice != nil {
+                    alternativeSection(remembered, targets)
                     Picker("Подключать", selection: $linkRule) {
                         ForEach(LinkRule.allCases, id: \.self) { rule in Text(rule.rawValue).tag(rule) }
                     }
@@ -252,13 +260,21 @@ struct VirtualEditor: View {
                             ForEach(LinkPresentation.allCases, id: \.self) { item in Text(item.rawValue).tag(item) }
                         }.pickerStyle(.segmented)
                         Toggle("Подогнать пропорции и ориентацию при подключении", isOn: $matchAspect)
-                        if let selected = linkedDevice, matchAspect,
-                            let shape = targets.first(where: { $0.key.identity == selected.identity })?.size,
-                            let mode = try? configuration().modes(matching: shape).first
+                        if !matchAspect {
+                            Toggle("Подогнать только ориентацию при подключении", isOn: $orientationOnly)
+                        }
+                        if let config = try? configuration(), let selected = config.options?.link?.target(in: targets),
+                            let mode = try? config.modes(matching: selected.size).first
                         {
-                            Text("С учётом пропорций · " + mode.description).font(.callout)
+                            Text("Сейчас · " + selected.key.label + " · " + mode.description).font(.callout)
+                        }
+                        if presentation == .mirror {
+                            Toggle("Предлагать восстановить прерванный видеоповтор", isOn: $protectMirror)
+                            Text("При смене связанного монитора повтор требует подтверждения. Необходим режим HiDPI.")
+                                .font(.caption).foregroundStyle(.secondary)
                         }
                         if presentation == .stream {
+                            linkedVideo
                             Text(
                                 "После подтверждения начнётся показ виртуального рабочего стола на связанном дисплее. Требуется ранее выданное разрешение записи экрана."
                             )
@@ -273,6 +289,102 @@ struct VirtualEditor: View {
                     }
                 }
             }.padding(.top, 8)
+        }
+    }
+
+    private func choices(_ targets: [LinkTarget]) -> [DisplayKey] {
+        let saved = controller.savedDisplays.flatMap { $0.options?.link?.ordered ?? [] }
+        var seen = Set<String>()
+        let choices = targets.map(\.key) + saved + [linkedDevice].compactMap { $0 } + alternatives
+        return choices.filter { seen.insert($0.identity).inserted }
+    }
+
+    private func label(_ key: DisplayKey, _ targets: [LinkTarget]) -> String {
+        if let source = targets.first(where: { $0.key.identity == key.identity }) {
+            return key.label + " · " + String(source.id)
+        }
+        return key.label + " · отключён"
+    }
+
+    @ViewBuilder
+    private func alternativeSection(_ remembered: [DisplayKey], _ targets: [LinkTarget]) -> some View {
+        let choices = remembered.filter { candidate in
+            candidate.identity != linkedDevice?.identity
+                && !alternatives.contains(where: { $0.identity == candidate.identity })
+        }
+        HStack {
+            Menu("Добавить резервный монитор") {
+                ForEach(choices, id: \.identity) { device in
+                    Button(label(device, targets)) { alternatives.append(device) }
+                }
+            }.fixedSize().disabled(choices.isEmpty || alternatives.count >= 31)
+            Spacer()
+            if !alternatives.isEmpty {
+                Button("Убрать резервные") { alternatives.removeAll() }
+            }
+        }
+        ForEach(alternatives, id: \.identity) { device in
+            HStack {
+                Text(label(device, targets)).lineLimit(1)
+                Spacer()
+                Button {
+                    if let selected = linkedDevice, let index = alternatives.firstIndex(of: device) {
+                        linkedDevice = device
+                        alternatives[index] = selected
+                    }
+                } label: {
+                    Image(systemName: "arrow.up.to.line")
+                }.help("Сделать основным")
+                Button {
+                    if let index = alternatives.firstIndex(of: device), index > 0 {
+                        alternatives.swapAt(index, index - 1)
+                    }
+                } label: {
+                    Image(systemName: "arrow.up")
+                }.help("Повысить приоритет").disabled(device == alternatives.first)
+                Button {
+                    alternatives.removeAll { $0.identity == device.identity }
+                } label: {
+                    Image(systemName: "minus.circle")
+                }.help("Убрать из списка")
+            }
+        }
+        if !alternatives.isEmpty {
+            Text(
+                "Приоритет идёт сверху вниз. Правило подключения учитывает наличие хотя бы одного из этих мониторов. Если все отключены, срабатывает обратное правило. Показ может перейти на любой из выбранных мониторов."
+            )
+            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var linkedVideo: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Picker("Частота", selection: $video.fps) {
+                    Text("Без лимита").tag(0)
+                    ForEach([1, 5, 10, 15, 24, 30, 48, 60, 90, 120, 144, 165, 200], id: \.self) { fps in
+                        Text("\(fps) кадр/с").tag(fps)
+                    }
+                }
+                Toggle("Курсор", isOn: $video.cursor)
+                Toggle("HDR", isOn: $video.hdr)
+            }
+            Picker("Размер кадра", selection: $video.quality) {
+                ForEach(CaptureDetail.allCases, id: \.self) { value in Text(value.description).tag(value) }
+            }
+            Picker("Эффекты показа", selection: $video.effectPreset) {
+                Text("Без обработки").tag(nil as UUID?)
+                ForEach(controller.presets) { preset in Text(preset.name).tag(Optional(preset.id)) }
+                if let chosen = video.effectPreset, !controller.presets.contains(where: { $0.id == chosen }) {
+                    Text("Шаблон удалён").tag(Optional(chosen))
+                }
+            }
+            if video.effectPreset != nil {
+                Text(
+                    "Из шаблона применятся только геометрия, маски, цвет, фильтры и LUT. Его исходный экран и место вывода не используются."
+                )
+                .font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -313,7 +425,11 @@ struct VirtualEditor: View {
         let link = linkedDevice.map { target in
             DisplayLink(
                 display: target, rule: linkRule, presentation: linkRule == .absent ? .desktop : presentation,
-                matchAspect: linkRule != .absent && matchAspect)
+                matchAspect: linkRule != .absent && matchAspect,
+                alternatives: alternatives.isEmpty ? nil : alternatives,
+                video: linkRule != .absent && presentation == .stream ? video : nil,
+                protectMirror: linkRule != .absent && presentation == .mirror && protectMirror,
+                orientationOnly: linkRule != .absent && !matchAspect && orientationOnly)
         }
         item.options = try VirtualOptions(
             sizes: VirtualSize.parse(additionalSizes),
@@ -353,6 +469,10 @@ struct VirtualEditor: View {
         additionalRates = options.rates.map { String($0) }.joined(separator: "; ")
         diagonal = options.diagonal.map { String($0) } ?? ""
         linkedDevice = options.link?.display
+        alternatives = options.link?.alternatives ?? []
+        protectMirror = options.link?.protectMirror ?? false
+        video = options.link?.video ?? LinkedVideo()
+        orientationOnly = options.link?.orientationOnly ?? false
         linkRule = options.link?.rule ?? .manual
         presentation = options.link?.presentation ?? .desktop
         matchAspect = options.link?.matchAspect ?? false
@@ -368,6 +488,10 @@ struct VirtualEditor: View {
         additionalRates = ""
         diagonal = ""
         linkedDevice = nil
+        alternatives.removeAll()
+        video = LinkedVideo()
+        orientationOnly = false
+        protectMirror = false
         linkRule = .manual
         presentation = .desktop
         matchAspect = false

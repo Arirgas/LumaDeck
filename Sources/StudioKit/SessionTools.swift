@@ -46,6 +46,19 @@ struct SessionTools: View {
                     Text("Щелчки получает окно под показом. Отключите режим здесь для управления окном показа.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                HStack {
+                    Button("Обвести область…") { session.beginCrop() }
+                        .help(
+                            "Выделите прямоугольник мышью внутри показа. Return применяет кадрирование, Esc отменяет.")
+                    Picker("Рамка", selection: $session.cropColor) {
+                        ForEach(PointerHighlight.allCases.filter { $0 != .off }, id: \.self) { value in
+                            Text(value.rawValue).tag(value)
+                        }
+                    }
+                    Slider(value: $session.cropWidth, in: 1...8, step: 1).frame(width: 70).accessibilityLabel(
+                        "Толщина рамки")
+                    Button("Весь кадр") { session.effects.crop = FrameMargins() }
+                }
                 if session.request.kind == .display {
                     HStack {
                         Picker("Подсветка по указателю", selection: $pointer.highlight) {

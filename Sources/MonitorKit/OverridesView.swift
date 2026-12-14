@@ -26,6 +26,8 @@ private struct OverridePanel: View {
     @State private var increment = "80"
     @State private var scales: [NativeScale] = []
     @State private var draft = ""
+    @State private var referenceCopy: Data?
+    @State private var trial: EDIDTrial?
     @State private var limits = EDIDEditor.Constraints()
     @State private var hexExpanded = false
 
@@ -53,6 +55,7 @@ private struct OverridePanel: View {
         }
         .disabled(busy)
         .task { await load() }
+        .onChange(of: draft) { _, _ in trial = nil }
         .alert("Настройка дисплея", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
             Button("Закрыть") { problem = nil }
         } message: {
@@ -192,7 +195,7 @@ private struct OverridePanel: View {
                     Spacer()
                     if let baseline {
                         Button("С монитора") {
-                            draft = EDIDEditor.hex(baseline.data); limits = .init()
+                            draft = EDIDEditor.hex(baseline.data); referenceCopy = baseline.data; limits = .init()
                         }
                     }
                     Button("Открыть файл…", action: openEDID)
@@ -282,6 +285,19 @@ private struct OverridePanel: View {
                     }
                     Divider()
                     HStack {
+                        Button("Проверить подмену на копии") {
+                            perform {
+                                guard let original = referenceCopy ?? baseline?.data else { throw DDCError.invalidEDID }
+                                trial = try EDIDTrial(original: original, candidate: EDIDEditor.parse(draft))
+                            }
+                        }.disabled(referenceCopy == nil && baseline == nil)
+                        Text("Без обращения к экрану").font(.caption).foregroundStyle(.secondary)
+                    }
+                    if let trial {
+                        Text(trial.summary).font(.callout).textSelection(.enabled).fixedSize(
+                            horizontal: false, vertical: true)
+                    }
+                    HStack {
                         Button("Сохранить EDID…") {
                             perform {
                                 let data = try EDIDEditor.parse(draft)
@@ -313,13 +329,13 @@ private struct OverridePanel: View {
         do {
             let item = try OverrideDevice(id)
             device = item
-            signal = SignalInfo.read(for: item)
+            signal = await SignalInfo.presenting(item)
             installed = NativeOverride(model: item.hardware).installed
             baseline = nil
             if !item.builtin {
                 let read = try await MonitorControl.identification(for: id)
                 baseline = read
-                if draft.isEmpty { draft = EDIDEditor.hex(read.data) }
+                if draft.isEmpty { draft = EDIDEditor.hex(read.data); referenceCopy = read.data }
             }
         } catch { message = error.localizedDescription }
     }
@@ -356,6 +372,8 @@ private struct OverridePanel: View {
                 throw OverrideError("Выберите двоичный файл из 1–8 блоков EDID по 128 байт.")
             }
             draft = EDIDEditor.hex(data)
+            referenceCopy = data
+            trial = nil
             limits = .init()
             hexExpanded = true
         }

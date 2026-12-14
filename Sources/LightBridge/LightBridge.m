@@ -231,3 +231,41 @@ BOOL LLSetICCProfile(CGDirectDisplayID display, NSString *slot, NSURL *profile) 
     CFRelease(uuid);
     return success;
 }
+
+// Optional, read-only sensor path. Zero is a valid observation, nil denotes
+// missing data. AggregatedLux is a machine-wide value, not per-display nits.
+@protocol LLDisplaySensor <NSObject>
+- (id)copyPropertyForKey:(NSString *)key;
+@end
+NSNumber *LLAmbientLux(void) {
+    @try {
+        if (!DS("DisplayServicesGetBrightness")) return nil;
+        Class sensorClass = NSClassFromString(@"DisplayServicesClient");
+        SEL selector = @selector(copyPropertyForKey:);
+        NSMethodSignature *signature = [sensorClass instanceMethodSignatureForSelector:selector];
+        if (!signature || signature.numberOfArguments != 3 ||
+            signature.methodReturnType[0] != '@' || [signature getArgumentTypeAtIndex:2][0] != '@') return nil;
+        id<LLDisplaySensor> client = [sensorClass new];
+        id result = [client copyPropertyForKey:@"AggregatedLux"];
+        if (![result isKindOfClass:NSNumber.class] ||
+            CFGetTypeID((__bridge CFTypeRef)result) == CFBooleanGetTypeID()) return nil;
+        double value = [result doubleValue];
+        return (isfinite(value) && value >= 0 && value <= 250000) ? @(value) : nil;
+    } @catch (NSException *exception) { return nil; }
+}
+
+// The external HDR switch is independent of EDR headroom, which can vary
+// while an application is playing HDR media on an internal XDR panel.
+NSNumber *LLExternalHDR(CGDirectDisplayID display) {
+    if (CGDisplayIsBuiltin(display) || !CGDisplayIsActive(display)) return nil;
+    static void *handle;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        handle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LOCAL|RTLD_LAZY);
+    });
+    if (!handle) return nil;
+    bool (*supported)(uint32_t) = dlsym(handle,"SLSDisplaySupportsHDRMode");
+    bool (*enabled)(uint32_t) = dlsym(handle,"SLSDisplayIsHDRModeEnabled");
+    if (!supported || !enabled || !supported(display)) return nil;
+    return @(enabled(display));
+}
