@@ -8,6 +8,7 @@ enum CLI {
     private static let usage = """
         LumaDeck — управление дисплеями из Терминала
 
+          LumaDeck --offline               Запуск автономно до выхода из приложения
           LumaDeck list [--json]           Подключённые дисплеи и их ID
           LumaDeck modes [ID] [--json]     Доступные режимы, * означает текущий
           LumaDeck brightness [ID]         Аппаратная яркость панели Apple

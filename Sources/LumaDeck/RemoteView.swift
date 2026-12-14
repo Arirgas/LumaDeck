@@ -60,7 +60,16 @@ struct RemoteView: View {
             Text("Локальная сеть").tag(true)
         }.pickerStyle(.segmented).labelsHidden().controlSize(.large)
         if network {
-            NetworkRemoteView()
+            if deck.offline {
+                Surface {
+                    Label("Автономный режим", systemImage: "network.slash").font(.headline)
+                    Text("Сетевые пульты ТВ и Yamaha MusicCast отключены. Управление по HDMI-CEC доступно.")
+                        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Button("Настройки") { deck.open(.settings) }.glassAction()
+                }
+            } else {
+                NetworkRemoteView(access: deck.access)
+            }
         } else {
             CECPad(displayID: displayID, network: $network).id(displayID)
         }
@@ -103,7 +112,9 @@ private struct CECPad: View {
                     Button("Настроить сетевой пульт") { network = true }.glassAction(prominent: true)
                     Button("Программный звук") { deck.open(.sound) }.glassAction().tint(nil)
                     Spacer()
-                    Link("Поддержка CEC", destination: URL(string: "https://support.apple.com/en-gb/108928")!)
+                    if !deck.offline {
+                        Link("Поддержка CEC", destination: URL(string: "https://support.apple.com/en-gb/108928")!)
+                    }
                 }
             }
         }

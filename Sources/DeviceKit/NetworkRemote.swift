@@ -202,7 +202,18 @@ struct RemoteReply {
 
 /// No shared cookies, credentials, proxy discovery, caching or redirects.
 /// The destination never changes after the user checks the address.
+/// The app owns a revocable policy. Both TV and receiver requests must
+/// acquire it before opening a session, including WebSocket handshakes.
+public protocol RemoteAuthorization: Sendable {
+    func withExternalAccess<Result: Sendable>(
+        _ operation: @escaping @Sendable () async throws -> Result
+    ) async throws -> Result
+}
+
 final class NetworkRemote: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    let access: any RemoteAuthorization
+    init(access: any RemoteAuthorization) { self.access = access }
+
     func urlSession(
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
         newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
@@ -226,6 +237,13 @@ final class NetworkRemote: NSObject, URLSessionTaskDelegate, @unchecked Sendable
     }
 
     func send(_ button: RemoteButton, target: RemoteAddress, source: String? = nil) async throws -> RemoteReply {
+        try await access.withExternalAccess { [self] in
+            try await transmit(button, target: target, source: source)
+        }
+    }
+
+    private func transmit(_ button: RemoteButton, target: RemoteAddress, source: String?) async throws -> RemoteReply {
+        try Task.checkCancellation()
         let session = URLSession(configuration: Self.configuration(), delegate: self, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         return try await withTaskCancellationHandler {
@@ -255,11 +273,14 @@ final class NetworkRemote: NSObject, URLSessionTaskDelegate, @unchecked Sendable
                 )
             }
         } onCancel: {
-            session.invalidateAndCancel()
+            // Invalidate only on exit. A concurrently invalidated session
+            // can reject creation of the next task with an ObjC exception.
+            session.getAllTasks { tasks in tasks.forEach { $0.cancel() } }
         }
     }
 
     static func fetch(_ request: URLRequest, _ session: URLSession) async throws -> Data {
+        try Task.checkCancellation()
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse, http.url == request.url else {
             throw DeviceIssue("Неожиданный ответ устройства.")

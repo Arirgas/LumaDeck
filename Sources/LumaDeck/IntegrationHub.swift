@@ -15,7 +15,8 @@ import DeckCore
         ticker = Timer.publish(every: 5, on: .main, in: .common).autoconnect().sink { [weak self] date in
             guard let self, let deck = self.deck, !deck.locked else { return }
             for item in deck.preferences.accessories ?? [] where item.enabled && item.canRead && item.interval >= 10 {
-                guard date.timeIntervalSince(self.last[item.id] ?? .distantPast) >= Double(item.interval),
+                guard !deck.offline || item.localOnly(reading: true),
+                    date.timeIntervalSince(self.last[item.id] ?? .distantPast) >= Double(item.interval),
                     let s = deck.available.first(where: { $0.key == item.key })
                 else { continue }
                 self.run(item, s, read: true)
@@ -40,6 +41,11 @@ import DeckCore
         guard let deck, item.enabled, screen.key == item.key, deck.preferences.accessories?.contains(item) == true,
             !running.contains(item.id), screen.isCurrent || (item.style == .event && item.event == .disconnect)
         else { return }
+        guard !deck.offline || item.localOnly(reading: read) else {
+            notices[item.id] = "Недоступно в автономном режиме."
+            return
+        }
+        let access = deck.access
         let current = values[item.id] ?? item.bounds.lowerBound
         let sent = value ?? (read ? current : item.style == .toggle ? 1 - current : 1)
         running.insert(item.id)
@@ -47,12 +53,16 @@ import DeckCore
         jobs[item.id] = Task { [weak self] in
             defer { self?.jobs[item.id] = nil; self?.running.remove(item.id) }
             do {
-                let v = try await item.perform(value: sent, display: screen.id, reading: read)
+                let v = try await item.perform(value: sent, display: screen.id, reading: read, access: access)
                 guard !Task.isCancelled else { return }
                 self?.values[item.id] = v
                 self?.notices[item.id] = read ? "Значение прочитано" : "Команда отправлена"
                 if !read { self?.deck?.logEvent("Интеграция · " + item.name) }
             } catch {
+                if Task.isCancelled || (self?.deck?.offline == true && !item.localOnly(reading: read)) {
+                    self?.notices[item.id] = "Запрос отменён."
+                    return
+                }
                 self?.notices[item.id] = "Операция не выполнена"
                 self?.deck?.logEvent("Сбой интеграции · " + item.name)
             }
@@ -99,39 +109,44 @@ private struct ControlLine: View {
     let item: Accessory
     let screen: Screen
     @ObservedObject var hub: IntegrationHub
+    @EnvironmentObject var deck: Deck
     @State private var draft: Int?
     var body: some View {
         let v = draft ?? hub.values[item.id] ?? item.bounds.lowerBound
         HStack {
-            if item.style == .slider {
-                Text(item.name)
-                Slider(
-                    value: Binding(get: { Double(v) }, set: { draft = Int($0.rounded()) }),
-                    in: Double(item.bounds.lowerBound)...Double(item.bounds.upperBound), step: 1,
-                    onEditingChanged: { editing in
-                        if !editing, let wanted = draft { hub.run(item, screen, value: wanted); draft = nil }
-                    }
-                ).accessibilityLabel(item.name)
-                Text("\(v)").monospacedDigit()
-                Button("Задать") {
-                    hub.run(item, screen, value: v); draft = nil
-                }.buttonStyle(.link)
-            } else if item.style == .toggle {
-                Toggle(item.name, isOn: .init(get: { v != 0 }, set: { hub.run(item, screen, value: $0 ? 1 : 0) }))
-                    .toggleStyle(.switch)
-            } else {
-                Button(item.name) { hub.run(item, screen) }.glassAction()
-            }
+            Group {
+                if item.style == .slider {
+                    Text(item.name)
+                    Slider(
+                        value: Binding(get: { Double(v) }, set: { draft = Int($0.rounded()) }),
+                        in: Double(item.bounds.lowerBound)...Double(item.bounds.upperBound), step: 1,
+                        onEditingChanged: { editing in
+                            if !editing, let wanted = draft { hub.run(item, screen, value: wanted); draft = nil }
+                        }
+                    ).accessibilityLabel(item.name)
+                    Text("\(v)").monospacedDigit()
+                    Button("Задать") {
+                        hub.run(item, screen, value: v); draft = nil
+                    }.buttonStyle(.link)
+                } else if item.style == .toggle {
+                    Toggle(item.name, isOn: .init(get: { v != 0 }, set: { hub.run(item, screen, value: $0 ? 1 : 0) }))
+                        .toggleStyle(.switch)
+                } else {
+                    Button(item.name) { hub.run(item, screen) }.glassAction()
+                }
+            }.disabled(deck.offline && !item.localOnly(reading: false))
             if item.canRead {
                 Button {
                     hub.run(item, screen, read: true)
                 } label: {
                     Image(systemName: "arrow.clockwise")
-                }.help("Прочитать значение")
+                }.help("Прочитать значение").disabled(deck.offline && !item.localOnly(reading: true))
             }
             if hub.running.contains(item.id) { ProgressView().controlSize(.small) }
         }.disabled(hub.running.contains(item.id))
-        if let note = hub.notices[item.id] { Text(note).font(.caption).foregroundStyle(.secondary) }
+        if deck.offline && (!item.localOnly(reading: false) || (item.canRead && !item.localOnly(reading: true))) {
+            Text("Автономный режим · внешние действия приостановлены").font(.caption).foregroundStyle(.secondary)
+        } else if let note = hub.notices[item.id] { Text(note).font(.caption).foregroundStyle(.secondary) }
     }
 }
 
@@ -147,6 +162,10 @@ struct AccessoryEditor: View {
             Text(
                 "Регуляторы появляются в обзоре. События выполняют действие в фоне. Управление доступно только из приложения."
             ).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if deck.offline {
+                Label("Автономный режим. Внешние HTTP-запросы и Bash приостановлены. Их настройки сохраняются.",
+                    systemImage: "network.slash").font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
             ForEach((deck.preferences.accessories ?? []).filter { $0.key == screen.key }) { item in
                 HStack {
                     Toggle(

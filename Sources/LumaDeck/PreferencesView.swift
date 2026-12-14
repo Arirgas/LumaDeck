@@ -132,6 +132,15 @@ struct PreferencesView: View {
     var body: some View {
         Surface {
             Text("Приложение").font(.headline)
+            Toggle("Автономный режим", isOn: Binding(get: { deck.offline }, set: deck.setOffline))
+                .toggleStyle(.switch).disabled(deck.forcedOffline)
+            Text("Отключает сетевые пульты ТВ и Yamaha, внешние HTTP-запросы и запуск Bash. Локальные команды, уведомления, localhost, DDC и HDMI-CEC остаются доступны.")
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if deck.forcedOffline {
+                Label("Включён при запуске с --offline. Для изменения перезапустите без этого флага.", systemImage: "lock")
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
+            Divider()
             HStack {
                 Text("Оформление")
                 Spacer()
@@ -176,7 +185,7 @@ struct PreferencesView: View {
             HStack {
                 Brand()
                 Spacer()
-                Text("0.4.0  ·  MIT").foregroundStyle(.secondary)
+                Text("0.5.0  ·  MIT").foregroundStyle(.secondary)
             }
             Text(
                 "LumaDeck работает локально. Для трансляции требуется доступ к записи экрана. Виртуальные дисплеи, усиление XDR, DDC и часть режимов зависят от оборудования и версии macOS."

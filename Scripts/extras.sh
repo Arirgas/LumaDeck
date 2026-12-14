@@ -83,6 +83,8 @@ xcrun swiftc -parse-as-library -swift-version 5 -application-extension -D LUMADE
     "$intents" "$controls/Controls.swift" -o "$bundle/Contents/MacOS/LumaControls"
 extract_actions LumaControls "$bundle/Contents/Resources" 26.0 "$temps/widget.sources" "$temps/widget.constants"
 grep -Fq 'OpenLumaSection' "$bundle/Contents/Resources/Metadata.appintents/extract.actionsdata"
-codesign --force --sign "${SIGN_IDENTITY:--}" --options runtime \
+signature=(--sign "${SIGN_IDENTITY:--}" --options runtime)
+if [[ "${SIGN_IDENTITY:--}" != "-" ]]; then signature+=(--timestamp); fi
+codesign --force "${signature[@]}" \
     --entitlements "$controls/Controls.entitlements" "$bundle"
 codesign --verify --strict "$bundle"

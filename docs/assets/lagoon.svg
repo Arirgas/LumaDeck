@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" fill="none">
+  <defs>
+    <linearGradient id="sky" x2=".28" y2="1">
+      <stop stop-color="#032131"/><stop offset=".23" stop-color="#086579"/><stop offset=".48" stop-color="#42c6bf"/><stop offset=".76" stop-color="#acebdc"/><stop offset="1" stop-color="#ffdeb4"/>
+    </linearGradient>
+    <radialGradient id="halo">
+      <stop stop-color="#ffd595" stop-opacity=".99"/><stop offset=".38" stop-color="#ffbd79" stop-opacity=".69"/><stop offset=".66" stop-color="#ffe4a8" stop-opacity=".33"/><stop offset="1" stop-color="#f9ee98" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sun" x2="0" y2="1"><stop stop-color="#fffddd"/><stop offset="1" stop-color="#ffb772"/></linearGradient>
+    <linearGradient id="ridge" x1=".2" y1=".2" x2=".88" y2=".86"><stop stop-color="#6be7dc"/><stop offset=".64" stop-color="#9be0cf"/><stop offset="1" stop-color="#ffce9d"/></linearGradient>
+    <linearGradient id="middle" x1=".03" y1=".57" x2="1" y2=".43"><stop stop-color="#025c74"/><stop offset=".47" stop-color="#1b9da7"/><stop offset="1" stop-color="#83ded2"/></linearGradient>
+    <linearGradient id="valley" x2=".16" y2="1"><stop stop-color="#0b6579"/><stop offset=".55" stop-color="#064359"/><stop offset="1" stop-color="#0a273d"/></linearGradient>
+    <linearGradient id="water" x1=".3" y1="0" x2=".5" y2="1"><stop stop-color="#61dad0"/><stop offset=".4" stop-color="#198393"/><stop offset="1" stop-color="#0d3e56"/></linearGradient>
+    <linearGradient id="reef" x2=".8" y2=".8"><stop stop-color="#092b46"/><stop offset="1" stop-color="#071724"/></linearGradient>
+    <pattern id="stars" width="491" height="254" patternUnits="userSpaceOnUse">
+      <g fill="#eafff8">
+        <circle cx="23" cy="145" r="1.7"/><circle cx="68" cy="36" r=".8"/><circle cx="281" cy="86" r=".9"/><circle cx="14" cy="72" r=".8"/><circle cx="362" cy="168" r="1.6"/>
+        <circle cx="186" cy="137" r=".9"/><circle cx="298" cy="144" r="1.9"/><circle cx="389" cy="51" r="1.2"/><circle cx="171" cy="98" r="1.5"/><circle cx="66" cy="212" r="1.2"/>
+        <circle cx="121" cy="244" r="1.5"/><circle cx="271" cy="190" r=".8"/><circle cx="233" cy="66" r="1.6"/><circle cx="113" cy="124" r="1"/><circle cx="214" cy="14" r=".9"/>
+        <circle cx="415" cy="11" r="1.4"/><circle cx="307" cy="31" r="1"/><circle cx="136" cy="29" r="1.2"/><circle cx="447" cy="109" r="1.3"/><circle cx="442" cy="212" r=".9"/>
+      </g>
+    </pattern>
+    <filter id="soft" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="30"/></filter>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h1280v720H0z"/>
+  <path d="M0 50Q150 126 316 97T683 122T1184 33L1250 99Q970 258 608 143T0 168Z" fill="#6cfff3" opacity=".14" filter="url(#soft)"/>
+  <path fill="url(#stars)" opacity=".68" d="M0 0h1280v296H0z"/>
+  <ellipse cx="850" cy="335" rx="440" ry="426" fill="url(#halo)"/>
+  <circle cx="841" cy="314" r="125" fill="url(#sun)"/>
+  <path fill="#fff3cd" opacity=".31" d="M1056 175l-170 8 247 2 120-6zM695 280l-166 6 267-1zM940 212l-79 4 147-1z"/>
+  <path d="m0 367 160-65 71 9 115-60 105 93 98-30 108 59 78-36 93 73 70-32 99-84 72 46 47-31 50 32 114-103v482H0z" fill="#b1e3cc"/>
+  <path d="M0 311l129-78 93 48 135-106 72 76 41 23 122 90 55 17 56 41 103-40 45 12 77-46 93-100 35 33 46-5 80 67 98-103v480H0z" fill="url(#ridge)"/>
+  <path d="m358 176 69 75 44 24 122 90 53 16-170-39-56-34z" fill="#217e86" opacity=".36"/>
+  <path d="m926 348 95-100-33 95 56 21-93 54-126 22z" fill="#ffdaab" opacity=".49"/>
+  <path d="M0 295l80-14 136 89 77-24 63 18 105-73 97 76 87 27 67 68 70-32 76 6 71-32 33 12 75-36 70 17 87-92 86-47v462H0z" fill="url(#middle)"/>
+  <path d="M461 291l48 96 42 23 169 79-75-95-87-27z" fill="#236877" opacity=".45"/>
+  <path d="M0 345l135 70 86-19 83 63 119-44 70 41 108-22 98 50 56 9 57-21 98-32 61 24 159-86 150-74v416H0z" fill="url(#valley)"/>
+  <path d="M0 525h1280v195H0z" fill="url(#water)"/>
+  <path d="M0 550l454-16 295 9 502-12M600 575l310-6 202 8M500 624l383 16 242-10" stroke="#92ffdf" stroke-width="2" opacity=".25"/>
+  <path d="m785 525-30 7 158 2-94 10 92 3-174 13 130 3-84 10 170-2-82-9 77-11-46-13 104-9z" fill="#ffde9b" opacity=".75"/>
+  <path d="M1280 346L1066 473l-99 5-94 47h407zm0 140-303 60 17 7 286 2zM0 418l217 33 169 65 51 9 243 5-203 30-174-6L0 591z" fill="#0b334a"/>
+  <path d="M0 474l108 41 91 5 102 48 49 5 91 34 80 8 51 36 157 27 81 42H0zM1280 487l-175 64-82 56-63 2-47 25-128 36L661 720h619z" fill="url(#reef)"/>
+</svg>

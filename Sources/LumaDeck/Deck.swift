@@ -8,6 +8,8 @@ import StudioKit
 import MonitorKit
 import ServiceManagement
 
+extension DeckCore.OutboundPolicy: DeviceKit.RemoteAuthorization {}
+
 enum Page: String, CaseIterable, Identifiable {
     case overview = "Обзор", modes = "Разрешение", light = "Свет и цвет"
     case monitor = "Монитор", layout = "Расстановка", studio = "Студия"
@@ -67,6 +69,7 @@ struct Preferences: Codable {
     var hudLocation: String?
     var followPointer: Bool?
     var allowRemote: Bool?
+    var offlineMode: Bool?
     var autoHideBuiltIn: Bool?
     var followBuiltIn: Bool?
     var largeControls: Bool?
@@ -95,6 +98,18 @@ struct Preferences: Codable {
             }
         }
     }
+    let forcedOffline = CommandLine.arguments.dropFirst().contains("--offline")
+    private(set) var access = OutboundPolicy()
+    var offline: Bool { forcedOffline || (preferences.offlineMode ?? true) }
+
+    func setOffline(_ enabled: Bool) {
+        guard !forcedOffline, enabled != offline else { return }
+        access.revoke()
+        access = OutboundPolicy(offline: enabled)
+        preferences.offlineMode = enabled
+        registerKeys()
+    }
+
     @Published var remaining = 0
     @Published var sceneLabel: String?
     var playback: ProfilePlayback?
@@ -147,7 +162,12 @@ struct Preferences: Codable {
 
     init() {
         let data = UserDefaults.standard.data(forKey: Self.prefsKey) ?? Data()
-        preferences = (try? JSONDecoder().decode(Preferences.self, from: data)) ?? Preferences()
+        var saved = (try? JSONDecoder().decode(Preferences.self, from: data)) ?? Preferences()
+        // Resolve the legacy default once. Adding an action later must never
+        // implicitly enable the network, even on the next launch.
+        saved.offlineMode = OutboundPolicy.offlineMode(saved: saved.offlineMode, accessories: saved.accessories ?? [])
+        preferences = saved
+        access = OutboundPolicy(offline: offline)
         curtains.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &subscriptions)
         light.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &subscriptions)
         studio.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &subscriptions)
@@ -818,6 +838,7 @@ struct Preferences: Codable {
 
     func stop() {
         stopped = true
+        access.revoke()
         actions.cancel()
         curtains.clear()
         followingTimer?.cancel()

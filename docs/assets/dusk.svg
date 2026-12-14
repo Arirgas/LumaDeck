@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 520" width="800" height="520">
+  <defs>
+    <linearGradient id="sky" x1=".2" x2=".7" y2=".8">
+      <stop stop-color="#080f2b"/><stop offset=".31" stop-color="#243b75"/><stop offset=".66" stop-color="#646fc2"/><stop offset="1" stop-color="#ffc0c1"/>
+    </linearGradient>
+    <radialGradient id="glow"><stop stop-color="#fff"/><stop offset=".25" stop-color="#aed1ff" stop-opacity=".55"/><stop offset="1" stop-color="#a7dbff" stop-opacity="0"/></radialGradient>
+    <linearGradient id="ridge" x2=".7" y2=".4"><stop stop-color="#333b81"/><stop offset="1" stop-color="#8993d7"/></linearGradient>
+    <linearGradient id="mount" x2=".3" y2="1"><stop stop-color="#304c95"/><stop offset="1" stop-color="#071331"/></linearGradient>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h800v520H0z"/>
+  <g fill="#d2e8ff">
+    <circle cx="89" cy="79" r="2"/><circle cx="198" cy="121" r="1.2"/><circle cx="304" cy="49" r="1.6"/><circle cx="444" cy="173" r="1.9"/><circle cx="705" cy="81" r="2"/>
+    <circle cx="413" cy="75" r="1.2"/><circle cx="222" cy="41" r="1.2"/><circle cx="328" cy="86" r="1.3"/><circle cx="732" cy="121" r="1.3"/><circle cx="592" cy="42" r="1.7"/>
+    <circle cx="48" cy="131" r="1.4"/><circle cx="177" cy="32" r="1.2"/><circle cx="283" cy="166" r="2"/><circle cx="543" cy="53" r="1.2"/>
+    <circle cx="155" cy="178" r="1.6"/><circle cx="389" cy="197" r="1.3"/><circle cx="478" cy="112" r="1.3"/><circle cx="82" cy="194" r="1.3"/><circle cx="635" cy="113" r="1.2"/>
+  </g>
+  <circle cx="534" cy="207" r="222" fill="url(#glow)"/>
+  <circle cx="534" cy="207" r="63" fill="#e6efff"/>
+  <path d="M0 266l133-64 61 42 79-15 93 67 55-32 60 7 97-37 34 10 58-54 66 44 64-17v303H0z" fill="#b2b7f5"/>
+  <path d="M0 220l93-33 71 34 70-50 125 86 82 25 58-10 33 22 157-38 111-60v324H0z" fill="url(#ridge)"/>
+  <path d="M235 171l65 106 40 56 101-51-82-25z" fill="#b9c9ff"/>
+  <path d="M0 259l108 48 101-54 133 74 61 4 45 33 152-83 62 12 138-63v290H0z" fill="#4a65ae"/>
+  <path d="M0 292l61 38 66-40 86 47 67-35 132 83 144-17 73 32 171-142v262H0z" fill="url(#mount)"/>
+  <path d="M0 332l90 41 76-5 96 49 95-9 96 58 153-71 72-20 122-54v199H0z" fill="#0e2148"/>
+  <path d="M0 399l126-8 147 84 164-12 148 28 215-85v114H0z" fill="#08162e"/>
+</svg>

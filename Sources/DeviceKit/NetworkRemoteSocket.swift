@@ -64,6 +64,7 @@ extension RemoteAddress {
 
 extension NetworkRemote {
     func socket(_ button: RemoteButton, _ target: RemoteAddress, _ session: URLSession) async throws -> RemoteReply {
+        try Task.checkCancellation()
         let socket = session.webSocketTask(with: try target.socketRequest())
         socket.maximumMessageSize = 131072
         let timeout = Task {
@@ -74,6 +75,7 @@ extension NetworkRemote {
             timeout.cancel()
             socket.cancel(with: .normalClosure, reason: nil)
         }
+        try Task.checkCancellation()
         socket.resume()
         if target.kind == .samsung {
             let frame = try await Self.awaitFrame(socket) { $0["event"] as? String == "ms.channel.connect" }

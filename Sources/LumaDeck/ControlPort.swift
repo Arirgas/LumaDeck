@@ -128,6 +128,7 @@ extension Deck {
             return try json([
                 "writes": preferences.allowRemote == true, "locked": locked, "streaming": studio.isStreaming,
                 "mixer": mixer.isActive, "mixStarting": mixer.starting,
+                "offline": offline, "forcedOffline": forcedOffline,
             ])
         }
         if args == ["virtuals"] { return try json(studio.savedDisplays) }

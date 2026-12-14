@@ -96,9 +96,34 @@ private final class AccessorySession: NSObject, URLSessionTaskDelegate, @uncheck
     ) { completionHandler(nil) }
 }
 extension Accessory {
-    public func perform(value: Int, display: UInt32, reading: Bool) async throws -> Int {
+    public func localOnly(reading: Bool) -> Bool {
+        if transport == .notice { return true }
+        guard transport == .url, let target = try? url(value: bounds.lowerBound, display: 1, reading: reading) else {
+            return false
+        }
+        return OutboundPolicy.loopback(target) != nil
+    }
+
+    public func perform(
+        value: Int, display: UInt32, reading: Bool, access: OutboundPolicy = OutboundPolicy()
+    ) async throws -> Int {
         try validate()
         guard enabled, bounds.contains(value), !reading || canRead else { throw DisplayError("Действие недоступно.") }
+        if transport == .notice {
+            return try await execute(value: value, display: display, reading: reading, access: access)
+        }
+        // Check the final URL after template expansion, including readback.
+        if transport == .url, let local = OutboundPolicy.loopback(try url(value: value, display: display, reading: reading)) {
+            return try await execute(value: value, display: display, reading: reading, access: access, local: local)
+        }
+        return try await access.withExternalAccess {
+            try await execute(value: value, display: display, reading: reading, access: access)
+        }
+    }
+
+    private func execute(
+        value: Int, display: UInt32, reading: Bool, access: OutboundPolicy, local: URL? = nil
+    ) async throws -> Int {
         try Task.checkCancellation()
         let response: String
         switch transport {
@@ -110,23 +135,36 @@ extension Accessory {
         case .url:
             let cfg = URLSessionConfiguration.ephemeral
             cfg.httpShouldSetCookies = false
+            cfg.urlCache = nil
+            cfg.httpCookieStorage = nil
+            if local != nil {
+                cfg.connectionProxyDictionary = [
+                    "HTTPEnable": 0, "HTTPSEnable": 0, "SOCKSEnable": 0,
+                    "ProxyAutoConfigEnable": 0, "ProxyAutoDiscoveryEnable": 0,
+                ]
+            }
             cfg.urlCredentialStorage = nil
             cfg.timeoutIntervalForResource = 8
             let session = URLSession(configuration: cfg, delegate: AccessorySession(), delegateQueue: nil)
             defer { session.invalidateAndCancel() }
-            let target = try url(value: value, display: display, reading: reading)
-            let (stream, result) = try await session.bytes(
-                for: URLRequest(url: target, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6))
-            guard let http = result as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-                throw DisplayError("Устройство вернуло ошибку HTTP.")
+            let target = try local ?? url(value: value, display: display, reading: reading)
+            try Task.checkCancellation()
+            response = try await withTaskCancellationHandler {
+                let (stream, result) = try await session.bytes(
+                    for: URLRequest(url: target, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6))
+                guard let http = result as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                    throw DisplayError("Устройство вернуло ошибку HTTP.")
+                }
+                if !reading { return "" }
+                var data = Data()
+                for try await byte in stream {
+                    guard data.count < 16384 else { throw DisplayError("Ответ устройства слишком длинный.") }
+                    data.append(byte)
+                }
+                return String(decoding: data, as: UTF8.self)
+            } onCancel: {
+                session.getAllTasks { tasks in tasks.forEach { $0.cancel() } }
             }
-            if !reading { return value }
-            var data = Data()
-            for try await byte in stream {
-                guard data.count < 16384 else { throw DisplayError("Ответ устройства слишком длинный.") }
-                data.append(byte)
-            }
-            response = String(decoding: data, as: UTF8.self)
         case .script:
             let script = try Self.loadScript(URL(fileURLWithPath: endpoint))
             guard script.digest == digest else {
@@ -145,7 +183,7 @@ extension Accessory {
             process.standardOutput = pipe
             process.standardError = FileHandle.nullDevice
             try Task.checkCancellation()
-            try process.run()
+            try access.launch(process)
             let output = pipe.fileHandleForReading
             defer { try? output.close(); if process.isRunning { process.terminate() } }
             guard fcntl(output.fileDescriptor, F_SETFL, O_NONBLOCK) == 0 else {

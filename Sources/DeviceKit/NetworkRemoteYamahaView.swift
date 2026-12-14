@@ -2,6 +2,7 @@ import SwiftUI
 
 struct YamahaView: View {
     let host: String
+    let access: any RemoteAuthorization
     @State private var state: YamahaState?
     @State private var pending: YamahaAction?
     @State private var operation: Task<Void, Never>?
@@ -86,7 +87,7 @@ struct YamahaView: View {
             defer { if !Task.isCancelled { operation = nil } }
             do {
                 let target = try RemoteAddress(host: host, kind: .musicCast)
-                let updated = try await NetworkRemote().yamaha(target: target, zone: selected, action: action)
+                let updated = try await NetworkRemote(access: access).yamaha(target: target, zone: selected, action: action)
                 guard !Task.isCancelled else { return }
                 state = updated
             } catch {

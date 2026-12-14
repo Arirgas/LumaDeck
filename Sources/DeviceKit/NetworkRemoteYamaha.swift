@@ -159,6 +159,13 @@ enum YamahaReceiver {
 
 extension NetworkRemote {
     func yamaha(target: RemoteAddress, zone: YamahaID, action: YamahaAction) async throws -> YamahaState {
+        try await access.withExternalAccess { [self] in
+            try await transmitYamaha(target: target, zone: zone, action: action)
+        }
+    }
+
+    private func transmitYamaha(target: RemoteAddress, zone: YamahaID, action: YamahaAction) async throws -> YamahaState {
+        try Task.checkCancellation()
         let session = URLSession(configuration: Self.configuration(), delegate: self, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         return try await withTaskCancellationHandler {
@@ -170,7 +177,9 @@ extension NetworkRemote {
                 throw DeviceIssue("Нет ответа Yamaha. Проверьте адрес и доступ к локальной сети.")
             }
         } onCancel: {
-            session.invalidateAndCancel()
+            // Invalidate only on exit. A concurrently invalidated session
+            // can reject creation of the next task with an ObjC exception.
+            session.getAllTasks { tasks in tasks.forEach { $0.cancel() } }
         }
     }
 }

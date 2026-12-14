@@ -32,7 +32,15 @@ if [[ -d "$bin/Metadata.appintents" ]]; then
 fi
 if [[ -x Scripts/extras.sh ]]; then Scripts/extras.sh "$app" "$arch" "$scratch" "$cfg"; fi
 plutil -lint "$app/Contents/Info.plist"
-codesign --force --sign "${SIGN_IDENTITY:--}" --options runtime "$app"
+# Strip the release copy before signing. Keep the unstripped SwiftPM
+# binary for debugging and keep local build paths out of the download.
+if [[ "$cfg" == release ]]; then
+    codesign --remove-signature "$app/Contents/MacOS/LumaDeck"
+    xcrun strip -S -x "$app/Contents/MacOS/LumaDeck"
+fi
+signature=(--sign "${SIGN_IDENTITY:--}" --options runtime)
+if [[ "${SIGN_IDENTITY:--}" != "-" ]]; then signature+=(--timestamp); fi
+codesign --force "${signature[@]}" "$app"
 Scripts/check-native.sh "$app" "$arch"
 if [[ -d "$out/LumaDeck.app" ]]; then mv "$out/LumaDeck.app" "$stage/previous.app"; fi
 mv "$app" "$out/LumaDeck.app"

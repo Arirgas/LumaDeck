@@ -62,7 +62,8 @@ extension Deck {
                     binding: preferences.keyBindings?[item.id.uuidString]
                         ?? KeyBinding(code: kVK_ANSI_1, enabled: false), profile: item.id))
         }
-        for item in preferences.accessories ?? [] where item.enabled && (item.style == .button || item.style == .toggle)
+        for item in preferences.accessories ?? [] where item.enabled && (!offline || item.localOnly(reading: false))
+            && (item.style == .button || item.style == .toggle)
         {
             list.append(
                 KeyAction(

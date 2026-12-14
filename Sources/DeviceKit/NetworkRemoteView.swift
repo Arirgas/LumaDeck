@@ -16,7 +16,8 @@ public struct NetworkRemoteView: View {
     @State private var generation = 0
     @State private var operation: Task<Void, Never>?
 
-    public init() {}
+    private let access: any RemoteAuthorization
+    public init(access: any RemoteAuthorization) { self.access = access }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 15) {
@@ -62,7 +63,7 @@ public struct NetworkRemoteView: View {
                 }.textFieldStyle(.roundedBorder).padding(9)
             }
             if kind == .musicCast {
-                YamahaView(host: ip).id(ip)
+                YamahaView(host: ip, access: access).id(ip)
             } else {
                 GroupBox {
                     VStack(alignment: .leading, spacing: 12) {
@@ -161,7 +162,7 @@ public struct NetworkRemoteView: View {
             operation = Task { @MainActor in
                 defer { if current == generation { busy = false; operation = nil } }
                 do {
-                    let result = try await NetworkRemote().send(button, target: address, source: source)
+                    let result = try await NetworkRemote(access: access).send(button, target: address, source: source)
                     guard current == generation else { return }
                     status = result.message
                     if let key = result.token { token = key }
