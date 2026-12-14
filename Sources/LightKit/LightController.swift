@@ -1,0 +1,274 @@
+import AppKit
+import Combine
+import Metal
+
+private extension NSScreen {
+    var lightDisplayID: CGDirectDisplayID? {
+        (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+    }
+
+    static func forLight(_ id: CGDirectDisplayID) -> NSScreen? {
+        screens.first { $0.lightDisplayID == id }
+    }
+}
+
+@MainActor
+private final class ScreenLight {
+    let id: CGDirectDisplayID
+    private var table: TableSession
+    private var shade: EffectPanel?
+    private var marker: HeadroomRequest?
+    private var warmupFrames = 0
+    private var lastGain = 1.0
+    private(set) var hasHardware = false
+    private(set) var settings = LightSettings()
+    private(set) var message: String?
+
+    init(id: CGDirectDisplayID) {
+        self.id = id
+        table = TableSession(access: .display(id))
+        readPanel()
+    }
+
+    func readPanel() {
+        if let level = PanelBrightness.shared?.brightness(id) {
+            hasHardware = true
+            settings.brightness = level
+        } else if hasHardware {
+            // A sleeping panel may become temporarily unreadable. A previous hardware
+            // level must never accidentally be reinterpreted as software dimming.
+            hasHardware = false
+            settings.brightness = 1
+        }
+    }
+
+    func syncShade(_ screen: NSScreen) {
+        let opacity = settings.shadeOpacity(hardware: hasHardware)
+        guard opacity > 0 else {
+            shade?.orderOut(nil)
+            shade = nil
+            return
+        }
+        let panel = shade ?? EffectPanel(frame: screen.frame)
+        shade = panel
+        panel.backgroundColor = .black
+        panel.alphaValue = opacity
+        if panel.frame != screen.frame { panel.setFrame(screen.frame, display: false) }
+        if !panel.isVisible { panel.orderFrontRegardless() }
+    }
+
+    func apply(_ value: LightSettings, on screen: NSScreen, allowBoost: Bool) {
+        message = nil
+        var next = value.bounded()
+        if hasHardware && next.brightness != settings.brightness {
+            // Keep a small hardware floor so a preset cannot switch off the only screen.
+            next.brightness = max(0.01, next.brightness)
+            if PanelBrightness.shared?.set(next.brightness, for: id) != true {
+                next.brightness = settings.brightness
+                message = "Не удалось изменить яркость панели. Попробуйте дополнительное затемнение."
+            }
+        }
+        if next.boost > 1, !allowBoost {
+            next.boost = 1
+            message = "Усиление недоступно для этого экрана или режима."
+        }
+        settings = next
+        syncShade(screen)
+        if settings.boost > 1 {
+            updateBoost(on: screen, force: true)
+        } else {
+            stopMarker()
+            updateCurve(gain: 1)
+        }
+    }
+
+    func updateBoost(on screen: NSScreen, force: Bool = false) {
+        guard settings.boost > 1 else { return }
+        guard ![.serious, .critical].contains(ProcessInfo.processInfo.thermalState) else {
+            disableBoost("Усиление приостановлено из-за нагрева Mac.")
+            return
+        }
+        if marker == nil { marker = HeadroomRequest(screen: screen) }
+        guard marker?.present(on: screen) == true else {
+            disableBoost("Metal не смог запустить усиление.")
+            return
+        }
+        let gain = min(settings.boost, max(1, Double(screen.maximumExtendedDynamicRangeColorComponentValue)))
+        warmupFrames = gain <= 1.001 ? warmupFrames + 1 : 0
+        if warmupFrames > 25 {
+            disableBoost("Сейчас у дисплея нет запаса яркости EDR.")
+            return
+        }
+        // Avoid rewriting the table on every frame or for tiny headroom fluctuations.
+        if force || abs(gain - lastGain) >= 0.01 || (gain == 1 && lastGain != 1) {
+            updateCurve(gain: gain)
+        }
+    }
+
+    private func disableBoost(_ reason: String) {
+        stopMarker()
+        message = reason
+        updateCurve(gain: 1)
+    }
+
+    private func stopMarker() {
+        marker?.stop()
+        marker = nil
+        warmupFrames = 0
+        settings.boost = 1
+    }
+
+    private func updateCurve(gain: Double) {
+        do {
+            try table.update(settings, headroom: gain)
+            lastGain = gain
+        } catch {
+            stopMarker()
+            settings = settings.clearingColor()
+            lastGain = 1
+            if (error as? TableSession.Failure) == .replaced {
+                message = "Другая программа или macOS изменила цвет. Коррекция LumaDeck отключена."
+                return
+            }
+            do {
+                try table.restore()
+                message = "Дисплей не принял коррекцию цвета или усиление. Проверьте профиль и режим HDR."
+            } catch {
+                message = "Не удалось восстановить цвета. Снова выберите профиль экрана в настройках macOS."
+            }
+        }
+    }
+
+    func reset() {
+        stopMarker()
+        shade?.orderOut(nil)
+        shade = nil
+        let brightness = settings.brightness
+        settings = LightSettings()
+        if hasHardware { settings.brightness = brightness }
+        message = nil
+        updateCurve(gain: 1)
+    }
+}
+
+/// All display writes are explicit user changes, maintenance of a requested EDR
+/// session, or restoration of a table previously applied by this instance.
+@MainActor
+public final class LightController: ObservableObject {
+    @Published private var lights: [CGDirectDisplayID: ScreenLight] = [:]
+    private var timer: AnyCancellable?
+    private var observers: Set<AnyCancellable> = []
+    private lazy var metalAvailable = MTLCreateSystemDefaultDevice() != nil
+
+    public init() {
+        refresh()
+        let center = NSWorkspace.shared.notificationCenter
+        for event in [
+            NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
+            NSWorkspace.sessionDidResignActiveNotification,
+        ] {
+            center.publisher(for: event)
+                .sink { [weak self] _ in self?.suspendEffects() }
+                .store(in: &observers)
+        }
+    }
+
+    /// Reconcile devices and read existing brightness. Does not write any panel level.
+    public func refresh() {
+        let screens = NSScreen.screens
+        let current = Set(screens.compactMap(\.lightDisplayID))
+        var changed = false
+        for id in Set(lights.keys).subtracting(current) {
+            lights.removeValue(forKey: id)?.reset()
+            changed = true
+        }
+        for screen in screens {
+            guard let id = screen.lightDisplayID else { continue }
+            if let light = lights[id] {
+                let previous = light.settings
+                let hardware = light.hasHardware
+                light.readPanel()
+                light.syncShade(screen)
+                if previous != light.settings || hardware != light.hasHardware { changed = true }
+            } else {
+                lights[id] = ScreenLight(id: id)
+                changed = true
+            }
+        }
+        updateTimer()
+        if changed { objectWillChange.send() }
+    }
+
+    public func hasHardware(_ id: CGDirectDisplayID) -> Bool { lights[id]?.hasHardware ?? false }
+    public func brightness(_ id: CGDirectDisplayID) -> Double { settings(id).brightness }
+    public func settings(_ id: CGDirectDisplayID) -> LightSettings { lights[id]?.settings ?? LightSettings() }
+    public func notice(_ id: CGDirectDisplayID) -> String? { lights[id]?.message }
+
+    public func supportsBoost(_ id: CGDirectDisplayID) -> Bool {
+        guard let screen = NSScreen.forLight(id), screen.maximumPotentialExtendedDynamicRangeColorComponentValue > 1,
+            CGDisplayIsInMirrorSet(id) == 0, CGDisplayGammaTableCapacity(id) >= 256
+        else { return false }
+        return metalAvailable
+    }
+
+    public func availableHeadroom(_ id: CGDirectDisplayID) -> Double {
+        Double(NSScreen.forLight(id)?.maximumExtendedDynamicRangeColorComponentValue ?? 1)
+    }
+
+    public func setBrightness(_ value: Double, for id: CGDirectDisplayID) {
+        guard value.isFinite else { return }
+        var state = settings(id)
+        state.brightness = value
+        apply(state, for: id)
+    }
+
+    public func apply(_ value: LightSettings, for id: CGDirectDisplayID) {
+        guard let screen = NSScreen.forLight(id) else { return }
+        if lights[id] == nil { refresh() }
+        objectWillChange.send()
+        lights[id]?.apply(value, on: screen, allowBoost: value.boost <= 1 || supportsBoost(id))
+        updateTimer()
+    }
+
+    /// Clear the overlay, boost and color changes. Leave explicit panel settings alone.
+    public func reset(_ id: CGDirectDisplayID) {
+        objectWillChange.send()
+        lights[id]?.reset()
+        updateTimer()
+    }
+
+    public func restoreAll() {
+        timer = nil
+        objectWillChange.send()
+        for light in lights.values { light.reset() }
+    }
+
+    private func suspendEffects() {
+        for (id, light) in lights where light.settings.boost > 1 || light.settings.hasColor {
+            reset(id)
+        }
+    }
+
+    private func updateTimer() {
+        guard lights.values.contains(where: { $0.settings.boost > 1 }) else {
+            timer = nil
+            return
+        }
+        guard timer == nil else { return }
+        timer = Timer.publish(every: 0.2, tolerance: 0.025, on: .main, in: .common)
+            .autoconnect()
+            .sink { [weak self] _ in self?.tick() }
+    }
+
+    private func tick() {
+        for (id, light) in lights where light.settings.boost > 1 {
+            guard let screen = NSScreen.forLight(id), supportsBoost(id), CGDisplayIsAsleep(id) == 0 else {
+                reset(id)
+                continue
+            }
+            light.updateBoost(on: screen)
+            if light.settings.boost == 1 { objectWillChange.send() }
+        }
+        updateTimer()
+    }
+}

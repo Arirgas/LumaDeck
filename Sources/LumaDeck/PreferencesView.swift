@@ -1,0 +1,192 @@
+import SwiftUI
+import DeckCore
+import ServiceManagement
+
+struct ProfilesView: View {
+    @EnvironmentObject var deck: Deck
+    @State private var name = ""
+    @State private var deleting: SceneProfile?
+    var body: some View {
+        Surface {
+            Text("Сохранить текущие настройки").font(.headline)
+            Text(
+                "Профиль запомнит расположение, видеоповтор, разрешения, частоты, яркость и эффекты. Пресеты Apple, ICC и DDC в него не входят."
+            )
+            .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                TextField("Название профиля", text: $name).textFieldStyle(.roundedBorder)
+                    .onSubmit { save() }
+                Button("Сохранить", action: save).glassAction(prominent: true)
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        if !deck.preferences.profiles.isEmpty {
+            Surface {
+                Text("Мои профили").font(.headline)
+                ForEach(deck.preferences.profiles) { profile in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(profile.name).lineLimit(1).fontWeight(.medium)
+                            Text(
+                                profile.date.formatted(date: .abbreviated, time: .shortened)
+                                    + "  ·  Экраны  \(profile.map.count)"
+                            )
+                            .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Только свет") { deck.applyLight(profile) }
+                        Button("Применить") { deck.apply(profile) }
+                        Button {
+                            deleting = profile
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .buttonStyle(.borderless).help("Удалить профиль")
+                    }
+                }
+                Divider()
+                Picker("При подключении экранов", selection: $deck.preferences.onConnection) {
+                    Text("Не менять").tag(UUID?.none)
+                    ForEach(deck.preferences.profiles) { profile in Text(profile.name).tag(Optional(profile.id)) }
+                }
+                if deck.preferences.onConnection != nil {
+                    Toggle(
+                        "Восстанавливать также расположение и режимы",
+                        isOn: Binding(
+                            get: { deck.preferences.includeLayoutOnConnection ?? false },
+                            set: { deck.preferences.includeLayoutOnConnection = $0 })
+                    )
+                    .toggleStyle(.switch).controlSize(.small)
+                }
+                Text(
+                    "Настройки применяются при совпадении комплекта экранов. Для изменения расположения и режимов потребуется подтверждение."
+                )
+                .foregroundStyle(.secondary).font(.caption).fixedSize(horizontal: false, vertical: true)
+            }.alert(
+                "Удалить профиль?", isPresented: .init(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                presenting: deleting
+            ) { profile in
+                Button("Отмена", role: .cancel) {}
+                Button("Удалить", role: .destructive) {
+                    if deck.preferences.onConnection == profile.id { deck.preferences.onConnection = nil }
+                    deck.preferences.profiles.removeAll { $0.id == profile.id }
+                }
+            } message: { profile in
+                Text("Профиль «\(profile.name)» будет удалён с этого Mac.")
+            }
+        }
+        Surface {
+            Toggle("Синхронизация экранов", isOn: $deck.preferences.sync).toggleStyle(.switch).font(.headline)
+            Text(
+                "Регулировки света и цвета в LumaDeck будут меняться вместе для отмеченных экранов. Яркость синхронизируется в процентах."
+            )
+            .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            ForEach(deck.available) { screen in
+                Toggle(
+                    screen.name,
+                    isOn: .init(
+                        get: { deck.preferences.group.contains(screen.key) },
+                        set: { include in
+                            if include {
+                                deck.preferences.group.insert(screen.key)
+                            } else {
+                                deck.preferences.group.remove(screen.key)
+                            }
+                        }))
+            }
+        }
+    }
+
+    private func save() { deck.save(name); name = "" }
+}
+
+struct PreferencesView: View {
+    @AppStorage("LumaDeck.Appearance") private var theme = "system"
+    @EnvironmentObject var deck: Deck
+    var body: some View {
+        Surface {
+            Text("Приложение").font(.headline)
+            HStack {
+                Text("Оформление")
+                Spacer()
+                Picker("Оформление", selection: $theme) {
+                    Text("Как в macOS").tag("system")
+                    Text("Светлое").tag("light")
+                    Text("Тёмное").tag("dark")
+                }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                    .onChange(of: theme) { _, _ in AppTheme.update() }
+            }
+            Toggle(
+                "Запускать при входе в систему",
+                isOn: .init(
+                    get: { deck.loginStatus == .enabled },
+                    set: { deck.setLogin($0) })
+            ).toggleStyle(.switch)
+            if deck.loginStatus == .requiresApproval {
+                Button("Разрешить в системных настройках") { SMAppService.openSystemSettingsLoginItems() }
+            }
+            Divider()
+            Toggle("Глобальные сочетания клавиш", isOn: $deck.preferences.shortcuts).toggleStyle(.switch)
+                .onChange(of: deck.preferences.shortcuts) { _, _ in deck.registerKeys() }
+            VStack(spacing: 9) {
+                shortcut("Показать или скрыть окно", "⌃  ⌥  L")
+                shortcut("Яркость выбранного дисплея", "⌃  ⌥  ↑ / ↓")
+                shortcut("Предыдущий или следующий избранный режим", "⌃  ⌥  ← / →")
+                shortcut("Сбросить эффекты на всех экранах", "⌃  ⌥  0")
+            }.foregroundStyle(.secondary)
+        }
+        Surface {
+            Toggle("Температура по расписанию", isOn: $deck.preferences.autoLight).font(.headline).toggleStyle(.switch)
+            Text("На всех активных экранах. Ручные изменения действуют до следующего перехода.")
+                .foregroundStyle(.secondary)
+            period("День", $deck.preferences.dayStart, $deck.preferences.dayTemp)
+            period("Вечер", $deck.preferences.eveningStart, $deck.preferences.eveningTemp)
+            if deck.preferences.dayStart == deck.preferences.eveningStart {
+                Text("Выберите разное время начала дня и вечера.").foregroundStyle(.orange)
+            }
+        }.onChange(of: deck.preferences.autoLight) { _, _ in deck.scheduleTemperature(force: true) }
+            .onChange(of: deck.preferences.dayStart) { _, _ in deck.scheduleTemperature(force: true) }
+            .onChange(of: deck.preferences.eveningStart) { _, _ in deck.scheduleTemperature(force: true) }
+        Surface {
+            HStack {
+                Brand()
+                Spacer()
+                Text("0.1.0  ·  MIT").foregroundStyle(.secondary)
+            }
+            Text(
+                "LumaDeck работает локально. Для трансляции требуется доступ к записи экрана. Виртуальные дисплеи, усиление XDR, DDC и часть режимов зависят от оборудования и версии macOS."
+            )
+            .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button("Дисплеи в macOS") {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.Displays-Settings.extension") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+                Spacer()
+                Button("Завершить LumaDeck") { deck.quit() }
+            }
+        }
+    }
+    private func shortcut(_ label: String, _ key: String) -> some View {
+        HStack {
+            Text(label)
+            Spacer()
+            Text(key).monospaced().padding(.horizontal, 7).padding(.vertical, 3)
+                .background(.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 5))
+        }
+    }
+    private func period(_ title: String, _ hour: Binding<Int>, _ temp: Binding<Double>) -> some View {
+        HStack(spacing: 12) {
+            Text(title).frame(width: 55, alignment: .leading)
+            Picker("С", selection: hour) {
+                ForEach(0..<24, id: \.self) { i in Text(String(format: "%02d:00", i)).tag(i) }
+            }.frame(width: 105)
+            Slider(value: temp, in: 2500...9000, step: 100) { editing in
+                if !editing { deck.scheduleTemperature(force: true) }
+            }
+            .accessibilityLabel("Температура · \(title)")
+            Text("\(Int(temp.wrappedValue)) К").monospacedDigit().frame(width: 64)
+        }
+    }
+}

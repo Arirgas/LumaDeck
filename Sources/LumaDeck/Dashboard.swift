@@ -1,0 +1,160 @@
+import SwiftUI
+import DeckCore
+import StudioKit
+import LightKit
+import MonitorKit
+
+struct Dashboard: View {
+    @EnvironmentObject var deck: Deck
+
+    var body: some View {
+        HStack(spacing: 0) {
+            sidebar.frame(width: 212)
+                .floatingPane(radius: 23)
+                .padding(.leading, 9).padding(.vertical, 9)
+            VStack(spacing: 0) {
+                HStack(spacing: 13) {
+                    Text(deck.page.rawValue).font(.system(size: 22, weight: .semibold)).tracking(-0.4)
+                    Spacer()
+                    if deck.busy { ProgressView().controlSize(.small) }
+                    FloatingGroup {
+                        HStack(spacing: 10) {
+                            if deck.page != .profiles && deck.page != .settings {
+                                Button {
+                                    deck.page = .profiles
+                                } label: {
+                                    Label("Сохранить профиль", systemImage: "plus").padding(.horizontal, 4)
+                                }.glassAction()
+                            }
+                            Button {
+                                deck.message = nil; deck.refresh()
+                            } label: {
+                                Image(systemName: "arrow.clockwise").frame(width: 17, height: 17)
+                            }.glassAction().tint(nil).help("Обновить список дисплеев")
+                                .keyboardShortcut("r")
+                        }.controlSize(.large)
+                    }
+                }.padding(.horizontal, 23).padding(.top, 18).padding(.bottom, 16)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Notice()
+                        content
+                    }.frame(maxWidth: 780, alignment: .leading)
+                        .padding(.horizontal, 25).padding(.bottom, 24).padding(.top, 1)
+                        .frame(maxWidth: .infinity)
+                }.id(deck.page)
+            }
+        }.background(DeckBackground()).frame(minWidth: 854, minHeight: 628).disabled(deck.locked).tint(.lagoon)
+    }
+
+    @ViewBuilder private var content: some View {
+        if deck.page == .settings {
+            PreferencesView()
+        } else if deck.page == .profiles {
+            ProfilesView()
+        } else if deck.page == .layout {
+            LayoutView()
+        } else if deck.page == .studio {
+            StudioView(controller: deck.studio, displayID: deck.selected) { w, h, rate, retina in
+                deck.addVirtual(width: w, height: h, hz: rate, retina: retina)
+            }
+        } else if let screen = deck.current {
+            if deck.page == .monitor {
+                MonitorView(displayID: screen.id)
+                SystemAudioView()
+            } else if screen.active && screen.mirroredBy == 0 {
+                switch deck.page {
+                case .modes: ModeView(screen: screen).id(screen.key)
+                case .light: ColorControls(screen: screen)
+                default: Overview(screen: screen)
+                }
+            } else {
+                Surface {
+                    Text(screen.name).font(.headline)
+                    Text(
+                        screen.mirroredBy != 0 ? "Экран повторяет изображение другого дисплея." : "Этот экран отключён."
+                    )
+                    Button("Перейти к расстановке") { deck.page = .layout }
+                }
+            }
+        } else {
+            ContentUnavailableView("Нет подключённых дисплеев", systemImage: "display.trianglebadge.exclamationmark")
+        }
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Brand().padding(.leading, 4).padding(.bottom, 17)
+            heading("Дисплеи")
+            ScrollView {
+                VStack(spacing: 4) {
+                    ForEach(deck.screens) { screen in
+                        Button {
+                            deck.selected = screen.id
+                            if [.layout, .profiles, .settings].contains(deck.page) { deck.page = .overview }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: screen.icon).font(.system(size: 17)).frame(width: 23)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(screen.name).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                                        .minimumScaleFactor(0.8)
+                                    Text(screen.inUse ? screen.symbol : "Отключён").foregroundStyle(.secondary).font(
+                                        .caption)
+                                }
+                                Spacer(minLength: 0)
+                                if screen.id == deck.selected {
+                                    Circle().fill(Color.lagoon).frame(width: 6, height: 6)
+                                }
+                            }.padding(9).contentShape(Rectangle())
+                                .background(
+                                    .primary.opacity(screen.id == deck.selected ? 0.065 : 0),
+                                    in: RoundedRectangle(cornerRadius: 10))
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }.frame(height: min(96, CGFloat(deck.screens.count) * 54))
+            heading("Управление").padding(.top, 14)
+            ForEach([Page.overview, .modes, .light, .monitor]) { nav($0) }
+            heading("Инструменты").padding(.top, 15)
+            ForEach([Page.layout, .studio, .profiles]) { nav($0) }
+            Spacer(minLength: 8)
+            Divider().padding(.bottom, 6)
+            nav(.settings)
+        }.padding(.horizontal, 12).padding(.top, 32).padding(.bottom, 13)
+    }
+    private func heading(_ text: String) -> some View {
+        Text(text.uppercased()).font(.system(size: 10, weight: .semibold)).tracking(1).foregroundStyle(.secondary)
+            .padding(.horizontal, 9).padding(.bottom, 5)
+    }
+    private func nav(_ page: Page) -> some View {
+        let active = deck.page == page
+        return Button {
+            deck.page = page
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: page.icon).frame(width: 21).font(.system(size: 14))
+                Text(page.rawValue).fontWeight(active ? .semibold : .regular)
+                Spacer()
+                if page == .studio && deck.studio.isStreaming { Circle().fill(.red).frame(width: 7, height: 7) }
+            }.foregroundStyle(active ? Color.white : Color.primary)
+                .padding(.horizontal, 10).frame(height: 33).contentShape(Rectangle())
+                .background(active ? Color.lagoon : .clear, in: Capsule())
+        }.buttonStyle(.plain)
+    }
+}
+
+struct Confirmation: View {
+    @EnvironmentObject var deck: Deck
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "display").font(.system(size: 31)).foregroundStyle(Color.lagoon)
+            Text("Оставить изменения?").font(.title3.bold())
+            Text("Возврат к предыдущим настройкам через \(deck.remaining) с")
+                .monospacedDigit().foregroundStyle(.secondary)
+            HStack(spacing: 12) {
+                Button("Вернуть") { deck.finish(false) }.keyboardShortcut(.cancelAction)
+                Button("Оставить") { deck.finish(true) }.keyboardShortcut(.defaultAction).glassAction(prominent: true)
+            }.controlSize(.large)
+        }.padding(24).frame(width: 395).tint(.lagoon)
+    }
+}

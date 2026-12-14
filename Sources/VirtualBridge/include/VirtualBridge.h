@@ -1,0 +1,19 @@
+#import <CoreGraphics/CoreGraphics.h>
+#import <Foundation/Foundation.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+/// Holds the display registration for exactly the lifetime of the instance.
+@interface LDVirtualPanel : NSObject
+@property(class, nonatomic, readonly) BOOL isSupported;
+@property(nonatomic, readonly) CGDirectDisplayID displayID;
+- (instancetype)init NS_UNAVAILABLE;
+- (nullable instancetype)initWithName:(NSString *)name
+                                width:(uint32_t)width
+                               height:(uint32_t)height
+                              refresh:(double)refresh
+                               retina:(BOOL)retina
+                               serial:(uint32_t)serial
+                                error:(NSError **)error;
+@end
+NS_ASSUME_NONNULL_END
