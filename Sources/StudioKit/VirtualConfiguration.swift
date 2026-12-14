@@ -10,6 +10,7 @@ public struct VirtualConfiguration: Identifiable, Codable, Equatable, Sendable {
     public let hdr: Bool
     public let name: String
     public internal(set) var autoConnect: Bool
+    var options: VirtualOptions?
 
     public init(width: Int, height: Int, refresh: Double, retina: Bool, hdr: Bool, name: String) {
         self.init(
@@ -47,7 +48,8 @@ public struct VirtualConfiguration: Identifiable, Codable, Equatable, Sendable {
 
     var description: String {
         guard let mode = try? validatedMode() else { return "Режим недоступен" }
-        return mode.description + (hdr ? " · HDR" : "")
+        let n = (try? modes().count) ?? 1
+        return mode.description + (hdr ? " · HDR" : "") + (n > 1 ? " · +\(n - 1)" : "")
     }
 }
 
@@ -60,7 +62,8 @@ enum VirtualCatalog {
         }
         var seen = Set<UInt32>()
         return entries.filter {
-            !$0.name.isEmpty && (try? $0.validatedMode()) != nil && seen.insert($0.serial).inserted
+            !$0.name.isEmpty && (try? $0.validatedMode()) != nil && (try? $0.modes()) != nil
+                && seen.insert($0.serial).inserted
         }
     }
 
@@ -68,6 +71,7 @@ enum VirtualCatalog {
         -> [VirtualConfiguration]
     {
         _ = try entry.validatedMode()
+        _ = try entry.modes()
         guard !entry.name.isEmpty else { throw StudioError("Для сохранения укажите название экрана.") }
         guard
             !catalog.contains(where: {

@@ -71,7 +71,7 @@ final class HTTPConsole: ObservableObject {
             if line.trimmingCharacters(in: .whitespacesAndNewlines) == "help" {
                 result = """
                     Только чтение
-                    status · profiles · virtuals · state ID
+                    status · profiles · virtuals · state ID · signal ID
 
                     Изменение параметров
                     light ID 1…100 · dim ID 0…90

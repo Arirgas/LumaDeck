@@ -43,11 +43,13 @@ public struct StudioView: View {
                                 session: session,
                                 target:
                                     controller.targets.first { $0.id == session.request.targetID }?.name,
-                                stop: { controller.stop(session.id) })
+                                stop: { controller.stop(session.id) },
+                                save: { try controller.saveSession(session, name: $0) })
                         }
                     }.padding(9)
                 }
             }
+            if !controller.presets.isEmpty { SavedCaptures(controller: controller) }
             VirtualEditor(controller: controller, onCreate: onCreate)
             previewSection
         }
@@ -86,10 +88,20 @@ public struct StudioView: View {
                             }
                         }
                         Picker("Кадры в секунду", selection: $controller.fps) {
-                            ForEach([15, 24, 30, 48, 60, 90, 120], id: \.self) { fps in
+                            Text("Без лимита").tag(0)
+                            ForEach([1, 5, 10, 15, 24, 30, 48, 60, 90, 120, 144, 165, 200], id: \.self) { fps in
                                 Text("\(fps) кадр/с").tag(fps)
                             }
                         }.labelsHidden().frame(width: 111)
+                    }
+                    Picker("Размер кадра", selection: $controller.detail) {
+                        ForEach(CaptureDetail.allCases, id: \.self) { detail in Text(detail.description).tag(detail) }
+                    }
+                    if controller.detail == .native {
+                        Text(
+                            "На больших экранах исходное разрешение требует больше видеопамяти. При ошибке захвата выберите меньший размер."
+                        )
+                        .font(.caption).foregroundStyle(.secondary)
                     }
                     HStack(spacing: 16) {
                         Toggle("Курсор", isOn: $controller.showCursor)
@@ -147,6 +159,7 @@ private struct SessionRow: View {
     @ObservedObject var session: CaptureSession
     let target: String?
     let stop: () -> Void
+    let save: (String) throws -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -159,7 +172,10 @@ private struct SessionRow: View {
                 }
                 Spacer()
                 Button(session.frozen ? "Продолжить" : "Стоп-кадр") { session.toggleFreeze() }
-                Button("Показать") { session.window.makeKeyAndOrderFront(nil) }
+                Button("Показать") {
+                    if session.window.isMiniaturized { session.window.deminiaturize(nil) }
+                    session.window.makeKeyAndOrderFront(nil)
+                }
                 Button("Остановить", action: stop)
             }
             if let error = session.freezeError { StudioIssue(message: error) }
@@ -167,12 +183,14 @@ private struct SessionRow: View {
                 Text("Кадр зафиксирован. Захват продолжается, при возобновлении вы увидите текущий кадр.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            SessionTools(session: session, pointer: session.pointer, save: save)
             EffectsEditor(effects: $session.effects, isFloating: session.request.targetID == 0, live: true)
         }
     }
 
     private var summary: String {
-        "\(session.size.width) × \(session.size.height) · до \(session.request.fps) кадр/с"
+        "\(session.size.width) × \(session.size.height) · "
+            + (session.request.fps == 0 ? "без лимита" : "до \(session.request.fps) кадр/с")
             + (session.request.hdr ? " · HDR" : " · SDR")
     }
 }

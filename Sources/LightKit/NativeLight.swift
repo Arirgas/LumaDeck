@@ -45,9 +45,10 @@ extension LightController {
 
     @discardableResult
     public func setNits(_ value: Double, for id: CGDirectDisplayID) -> Bool {
-        guard hasHardware(id), let level = PanelMeter(LLPanelValues(id))?.linear(for: value),
-            LLSetLinear(id, level)
+        guard hasHardware(id), minimumBrightness(id) == 0, let level = PanelMeter(LLPanelValues(id))?.linear(for: value)
         else { return false }
+        panelControls.restoreLevel(id)
+        guard LLSetLinear(id, level) else { return false }
         refresh()
         return true
     }
@@ -111,7 +112,8 @@ struct NativeLightView: View {
                                 } else {
                                     verify(controller.setNits(value, for: id))
                                 }
-                            }.accessibilityLabel("Целевая яркость в нитах")
+                            }.accessibilityLabel("Целевая яркость в нитах").disabled(
+                                controller.minimumBrightness(id) > 0)
                             Text("≈ \(Int(displayed.rounded())) нит").monospacedDigit()
                                 .frame(width: 94, alignment: .trailing)
                         }

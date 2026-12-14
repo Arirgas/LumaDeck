@@ -21,6 +21,7 @@ private final class ScreenLight {
     private var warmupFrames = 0
     private var lastGain = 1.0
     private(set) var hasHardware = false
+    private(set) var minimum = 0.0
     private(set) var settings = LightSettings()
     private(set) var message: String?
 
@@ -33,17 +34,28 @@ private final class ScreenLight {
     func readPanel() {
         if let level = PanelBrightness.shared?.brightness(id) {
             hasHardware = true
+            if minimum > 0 {
+                if settings.brightness <= minimum, abs(level - minimum) <= 0.01 { return }
+                if level < minimum {
+                    minimum = 0
+                    message = "Порог подсветки отключён после внешнего изменения яркости."
+                }
+            }
             settings.brightness = level
         } else if hasHardware {
             // A sleeping panel may become temporarily unreadable. A previous hardware
             // level must never accidentally be reinterpreted as software dimming.
             hasHardware = false
+            minimum = 0
             settings.brightness = 1
         }
     }
 
     func syncShade(_ screen: NSScreen) {
-        let opacity = settings.shadeOpacity(hardware: hasHardware)
+        let opacity =
+            hasHardware && minimum > 0
+            ? CombinedBrightness(level: settings.brightness, minimum: minimum, extra: settings.dimming).opacity
+            : settings.shadeOpacity(hardware: hasHardware)
         guard opacity > 0 else {
             shade?.orderOut(nil)
             shade = nil
@@ -57,13 +69,28 @@ private final class ScreenLight {
         if !panel.isVisible { panel.orderFrontRegardless() }
     }
 
+    func setMinimum(_ value: Double) {
+        guard hasHardware, (0...1).contains(value), value != minimum else { return }
+        readPanel()
+        guard hasHardware else { return }
+        let before = max(settings.brightness, minimum)
+        let after = max(0.01, settings.brightness, value)
+        if abs(before - after) > 0.0001, PanelBrightness.shared?.set(after, for: id) != true {
+            message = "Не удалось изменить нижний порог подсветки."
+            return
+        }
+        message = nil
+        minimum = value
+    }
+
     func apply(_ value: LightSettings, on screen: NSScreen, allowBoost: Bool) {
         message = nil
         var next = value.bounded()
         if hasHardware && next.brightness != settings.brightness {
             // Keep a small hardware floor so a preset cannot switch off the only screen.
             next.brightness = max(0.01, next.brightness)
-            if PanelBrightness.shared?.set(next.brightness, for: id) != true {
+            let target = max(minimum, next.brightness)
+            if target != max(minimum, settings.brightness), PanelBrightness.shared?.set(target, for: id) != true {
                 next.brightness = settings.brightness
                 message = "Не удалось изменить яркость панели. Попробуйте дополнительное затемнение."
             }
@@ -140,6 +167,7 @@ private final class ScreenLight {
     }
 
     func reset() {
+        setMinimum(0)
         stopMarker()
         shade?.orderOut(nil)
         shade = nil
@@ -157,6 +185,9 @@ private final class ScreenLight {
 public final class LightController: ObservableObject {
     @Published private var lights: [CGDirectDisplayID: ScreenLight] = [:]
     let desktopProfiles = DesktopProfiles()
+    let live = LiveDesktop()
+    let panelControls = PanelControls()
+    @Published private var calibration: [CGDirectDisplayID: Double] = [:]
     private var timer: AnyCancellable?
     private var observers: Set<AnyCancellable> = []
     private lazy var metalAvailable = MTLCreateSystemDefaultDevice() != nil
@@ -180,6 +211,9 @@ public final class LightController: ObservableObject {
         let current = Set(screens.compactMap(\.lightDisplayID))
         var changed = false
         for id in Set(lights.keys).subtracting(current) {
+            live.stop(id, clear: true)
+            panelControls.restore(id)
+            calibration[id] = nil
             desktopProfiles.restore(id)
             lights.removeValue(forKey: id)?.reset()
             changed = true
@@ -218,6 +252,28 @@ public final class LightController: ObservableObject {
         Double(NSScreen.forLight(id)?.maximumExtendedDynamicRangeColorComponentValue ?? 1)
     }
 
+    public func potentialHeadroom(_ id: CGDirectDisplayID) -> Double {
+        Double(NSScreen.forLight(id)?.maximumPotentialExtendedDynamicRangeColorComponentValue ?? 1)
+    }
+
+    public func gainLimit(_ id: CGDirectDisplayID) -> Double { calibration[id] ?? 2 }
+    public func minimumBrightness(_ id: CGDirectDisplayID) -> Double { lights[id]?.minimum ?? 0 }
+
+    public func setMinimumBrightness(_ level: Double, for id: CGDirectDisplayID) {
+        guard let screen = NSScreen.forLight(id), let light = lights[id], light.hasHardware,
+            level == 0 || (0.05...1).contains(level)
+        else { return }
+        objectWillChange.send()
+        panelControls.restoreLevel(id)
+        light.setMinimum(level)
+        light.syncShade(screen)
+    }
+
+    func setGainLimit(_ gain: Double, for id: CGDirectDisplayID) {
+        guard (1.01...2).contains(gain) else { return }
+        calibration[id] = gain
+    }
+
     public func setBrightness(_ value: Double, for id: CGDirectDisplayID) {
         guard value.isFinite else { return }
         var state = settings(id)
@@ -232,13 +288,24 @@ public final class LightController: ObservableObject {
             guard desktopProfiles.restore(id) else { return }
         }
         objectWillChange.send()
-        lights[id]?.apply(value, on: screen, allowBoost: value.boost <= 1 || supportsBoost(id))
+        var next = value
+        if next.brightness != settings(id).brightness || next.boost > 1 {
+            panelControls.restoreLevel(id)
+        }
+        if next.boost > 1 {
+            next.boost = min(next.boost, gainLimit(id))
+            live.stop(id)
+        }
+        lights[id]?.apply(next, on: screen, allowBoost: next.boost <= 1 || supportsBoost(id))
         updateTimer()
     }
 
     /// Clear the overlay, boost and color changes. Leave explicit panel settings alone.
     public func reset(_ id: CGDirectDisplayID) {
         objectWillChange.send()
+        live.cancelStart()
+        live.stop(id, clear: true)
+        panelControls.restore(id)
         desktopProfiles.restore(id)
         lights[id]?.reset()
         updateTimer()
@@ -246,12 +313,16 @@ public final class LightController: ObservableObject {
 
     public func restoreAll() {
         timer = nil
+        live.stopAll(clear: true)
+        panelControls.restoreAll()
         objectWillChange.send()
         desktopProfiles.restoreAll()
         for light in lights.values { light.reset() }
     }
 
     private func suspendEffects() {
+        live.stopAll()
+        panelControls.restoreAll()
         desktopProfiles.restoreAll()
         for (id, light) in lights where light.settings.boost > 1 || light.settings.hasColor {
             reset(id)

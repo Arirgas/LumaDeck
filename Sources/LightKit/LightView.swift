@@ -8,18 +8,21 @@ public struct LightView: View {
 
     private let adjustNits: ((Double) -> Void)?
     private let changePreset: ((Int) -> Void)?
+    private let filterTargets: (() -> [CGDirectDisplayID])?
 
     public init(
         controller: LightController, displayID: CGDirectDisplayID,
         adjust: ((Double, WritableKeyPath<LightSettings, Double>) -> Void)? = nil,
         adjustNits: ((Double) -> Void)? = nil,
-        changePreset: ((Int) -> Void)? = nil
+        changePreset: ((Int) -> Void)? = nil,
+        filterTargets: (() -> [CGDirectDisplayID])? = nil
     ) {
         self.controller = controller
         self.id = displayID
         self.adjust = adjust
         self.adjustNits = adjustNits
         self.changePreset = changePreset
+        self.filterTargets = filterTargets
     }
 
     private var settings: LightSettings { controller.settings(id) }
@@ -40,7 +43,15 @@ public struct LightView: View {
 
                 if controller.supportsBoost(id) {
                     Divider()
-                    slider("Усиление XDR", \.boost, 1...2, step: 0.05, value: factor(settings.boost))
+                    slider(
+                        "Усиление XDR", \.boost, 1...controller.gainLimit(id), step: 0.01, value: factor(settings.boost)
+                    )
+                    if controller.gainLimit(id) < 2 {
+                        HStack {
+                            Text("Предел после проверки белого · " + factor(controller.gainLimit(id)))
+                            Button("Снять предел") { controller.setGainLimit(2, for: id) }
+                        }.font(.callout)
+                    }
                     HStack(spacing: 8) {
                         Label("Эксперимент", systemImage: "flask")
                         if settings.boost > 1 {
@@ -67,6 +78,7 @@ public struct LightView: View {
             }
 
             NativeLightView(controller: controller, id: id, adjustNits: adjustNits, changePreset: changePreset)
+            PanelControlsView(controller: controller, controls: controller.panelControls, id: id).id(id)
 
             section("Баланс белого", symbol: "thermometer.medium") {
                 HStack(spacing: 8) {
@@ -87,6 +99,17 @@ public struct LightView: View {
                 slider("Красный", \.red, 0.5...1.25, step: 0.01, value: percent(settings.red), tint: .red)
                 slider("Зелёный", \.green, 0.5...1.25, step: 0.01, value: percent(settings.green), tint: .green)
                 slider("Синий", \.blue, 0.5...1.25, step: 0.01, value: percent(settings.blue), tint: .blue)
+                DisclosureGroup("Гамма по каналам") {
+                    VStack(spacing: 10) {
+                        slider(
+                            "Красный", \.redGamma, 0.6...1.8, step: 0.01, value: factor(settings.redGamma), tint: .red)
+                        slider(
+                            "Зелёный", \.greenGamma, 0.6...1.8, step: 0.01, value: factor(settings.greenGamma),
+                            tint: .green)
+                        slider(
+                            "Синий", \.blueGamma, 0.6...1.8, step: 0.01, value: factor(settings.blueGamma), tint: .blue)
+                    }.padding(.vertical, 8)
+                }
                 Divider()
                 Text(
                     "Коррекция использует таблицу цвета macOS. На некоторых Mac драйвер может принять изменения без видимого эффекта."
@@ -95,6 +118,7 @@ public struct LightView: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
 
+            LiveFilterView(desktop: controller.live, controller: controller, id: id, targets: filterTargets).id(id)
             DesktopGradeView(profiles: controller.desktopProfiles, controller: controller, id: id).id(id)
 
             HStack {

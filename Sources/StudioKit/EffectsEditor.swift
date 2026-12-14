@@ -20,12 +20,14 @@ struct EffectsEditor: View {
                     Text("Геометрия").tag(0)
                     Text("Свет и цвет").tag(1)
                     Text("Края").tag(3)
+                    Text("Эффекты").tag(4)
                     Text("3D LUT").tag(2)
                 }.pickerStyle(.segmented).labelsHidden()
                 switch tab {
                 case 0: geometry
                 case 1: color
                 case 3: edges
+                case 4: stack
                 default: lookupTable
                 }
                 HStack {
@@ -106,17 +108,65 @@ struct EffectsEditor: View {
         }
     }
 
-    private var lookupTable: some View {
+    private var stack: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack {
-                Button("Открыть .cube…") { chooseLUT() }.disabled(reading)
-                if reading {
-                    ProgressView().controlSize(.small)
-                } else if let lut = effects.lut {
-                    Text(lut.name).lineLimit(1).truncationMode(.middle)
-                    Text("\(lut.dimension)³").foregroundStyle(.secondary)
+                Menu("Добавить фильтр") {
+                    ForEach(VideoFilter.allCases, id: \.self) { kind in
+                        Button(kind.rawValue) { effects.chain.append(FilterStep(kind)) }
+                    }
+                }.fixedSize().disabled(effects.chain.count >= 32)
+                Spacer()
+                Button("Убрать все") { effects.chain.removeAll() }.disabled(effects.chain.isEmpty)
+            }
+            ForEach($effects.chain) { $step in
+                let identifier = step.id
+                HStack {
+                    Toggle(step.filter.rawValue, isOn: $step.enabled).fixedSize()
+                    if step.filter.adjustable {
+                        Slider(value: $step.intensity, in: step.filter.range).disabled(!step.enabled)
+                    } else {
+                        Spacer()
+                    }
                     Button {
-                        effects.lut = nil
+                        guard let i = effects.chain.firstIndex(where: { $0.id == identifier }), i > 0 else { return }
+                        effects.chain.swapAt(i, i - 1)
+                    } label: {
+                        Image(systemName: "arrow.up")
+                    }
+                    .disabled(step.id == effects.chain.first?.id).help("Применять раньше")
+                    Button {
+                        effects.chain.removeAll { $0.id == identifier }
+                    } label: {
+                        Image(systemName: "minus.circle")
+                    }
+                    .help("Убрать фильтр")
+                }
+            }
+            Picker("Наложение", selection: $effects.blend) {
+                ForEach(VideoBlend.allCases, id: \.self) { item in Text(item.rawValue).tag(item) }
+            }
+            if effects.blend != .off { adjustment("Доля эффекта", $effects.blendAmount, 0...1) }
+        }
+    }
+
+    private var lookupTable: some View {
+        let all = [effects.lut].compactMap { $0 } + effects.moreLUTs
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Button("Открыть .cube…") { chooseLUT() }.disabled(reading || all.count >= 4)
+                if reading { ProgressView().controlSize(.small) }
+                Text("До четырёх таблиц в порядке добавления.").font(.caption).foregroundStyle(.secondary)
+            }
+            ForEach(all.indices, id: \.self) { index in
+                HStack {
+                    Text(all[index].name).lineLimit(1).truncationMode(.middle)
+                    Text("\(all[index].dimension)³").foregroundStyle(.secondary)
+                    Button {
+                        var remaining = all
+                        remaining.remove(at: index)
+                        effects.lut = remaining.first
+                        effects.moreLUTs = Array(remaining.dropFirst())
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                     }
@@ -155,7 +205,8 @@ struct EffectsEditor: View {
         Task {
             defer { reading = false }
             do {
-                effects.lut = try await Task.detached(priority: .userInitiated) { try CubeLUT(url: url) }.value
+                let cube = try await Task.detached(priority: .userInitiated) { try CubeLUT(url: url) }.value
+                if effects.lut == nil { effects.lut = cube } else { effects.moreLUTs.append(cube) }
             } catch {
                 problem = error.localizedDescription
             }

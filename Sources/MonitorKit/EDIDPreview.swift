@@ -5,11 +5,13 @@ import MonitorBridge
 /// The saved bytes are a recovery copy, never written to a display's EEPROM.
 @MainActor enum EDIDPreview {
     static var supported: Bool { LDMHasVirtualEDID() }
-    private static var pending = false
+    private(set) static var pending = false
 
     static func apply(_ data: Data?, to device: OverrideDevice, baseline: EDID) async throws -> String {
         guard supported, !device.builtin else { throw DDCError.unsupported }
-        guard !pending else { throw OverrideError("Дождитесь завершения предыдущей проверки EDID.") }
+        guard SignalSession.shared.applicationReady(), !pending, !SignalSession.shared.busy else {
+            throw OverrideError("Дождитесь завершения предыдущей проверки EDID.")
+        }
         pending = true
         defer { pending = false }
         try device.requireCurrent()

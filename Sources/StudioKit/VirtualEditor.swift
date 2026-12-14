@@ -11,6 +11,15 @@ struct VirtualEditor: View {
     @State private var name = ""
     @State private var retina = true
     @State private var hdr = false
+    @State private var additionalSizes = ""
+    @State private var additionalRates = ""
+    @State private var diagonal = ""
+    @State private var linkedDevice: DisplayKey?
+    @State private var linkRule = LinkRule.manual
+    @State private var presentation = LinkPresentation.desktop
+    @State private var matchAspect = false
+    @State private var showModes = false
+    @State private var showLinks = false
     @State private var editing: VirtualConfiguration?
     @State private var issue: String?
     @State private var confirmAuto: VirtualConfiguration?
@@ -49,7 +58,7 @@ struct VirtualEditor: View {
                         Image(systemName: "display").foregroundStyle(.tint)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(item.name).fontWeight(.medium).lineLimit(1)
-                            Text(item.configuration.description).font(.caption).foregroundStyle(.secondary)
+                            Text(liveMode(item)).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
                         Button("Отключить") { controller.removeVirtualDisplay(item.id) }
@@ -121,6 +130,8 @@ struct VirtualEditor: View {
                 Button(action: create) { Label("Создать", systemImage: "plus") }.studioPrimary()
                     .disabled(editing != nil)
             }
+            modesSection
+            linkSection
             HStack {
                 TextField("Название для сохранения", text: $name)
                     .textFieldStyle(.roundedBorder)
@@ -155,17 +166,23 @@ struct VirtualEditor: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(entry.name).lineLimit(1)
                 Text(entry.description).font(.caption).foregroundStyle(.secondary)
+                if let link = entry.options?.link {
+                    Text("\(link.display.label) · \(link.rule.rawValue)")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
             }
             Spacer()
-            Toggle(
-                "При запуске",
-                isOn: Binding(
-                    get: { entry.autoConnect },
-                    set: { value in
-                        if value { confirmAuto = entry } else { setAuto(entry, value: false) }
-                    })
-            )
-            .toggleStyle(.switch).controlSize(.small)
+            if (entry.options?.link?.rule ?? .manual) == .manual {
+                Toggle(
+                    "При запуске",
+                    isOn: Binding(
+                        get: { entry.autoConnect },
+                        set: { value in
+                            if value { confirmAuto = entry } else { setAuto(entry, value: false) }
+                        })
+                )
+                .toggleStyle(.switch).controlSize(.small)
+            }
             Button(active ? "Подключён" : "Подключить") { onCreate(entry) }
                 .disabled(active || !controller.supportsVirtual)
             Menu {
@@ -176,6 +193,93 @@ struct VirtualEditor: View {
             }
             .menuStyle(.borderlessButton).fixedSize()
         }
+    }
+
+    private var modesSection: some View {
+        DisclosureGroup("Дополнительные разрешения и частоты", isExpanded: $showModes) {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack {
+                    TextField("1280×720; 1600×900", text: $additionalSizes)
+                        .accessibilityLabel("Дополнительные размеры")
+                    Button("Подобрать по пропорциям") {
+                        guard let mode = try? mode() else { return }
+                        let sizes = [0.5, 0.625, 0.75, 0.875].map { factor in
+                            VirtualSize(
+                                width: Int((Double(mode.width) * factor).rounded()),
+                                height: Int((Double(mode.height) * factor).rounded()))
+                        }.filter { $0.width >= 320 && $0.height >= 320 }
+                        additionalSizes = sizes.map(\.description).joined(separator: "; ")
+                    }
+                }
+                HStack {
+                    TextField("Частоты, Гц • 30; 59,94; 120", text: $additionalRates)
+                    TextField("Диагональ, дюймы", text: $diagonal).frame(width: 151)
+                }
+                Text(
+                    "Каждое разрешение будет доступно со всеми указанными частотами, если их примет macOS. Размеры задаются в точках. Выбор режима после подключения — в разделе разрешений."
+                )
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }.textFieldStyle(.roundedBorder).padding(.top, 8)
+        }
+    }
+
+    private var linkSection: some View {
+        DisclosureGroup("Связанный дисплей", isExpanded: $showLinks) {
+            VStack(alignment: .leading, spacing: 9) {
+                let targets = controller.linkTargets
+                Picker(
+                    "Дисплей",
+                    selection: Binding(
+                        get: { linkedDevice?.identity ?? "" },
+                        set: { identity in
+                            linkedDevice = targets.first { $0.key.identity == identity }?.key
+                        })
+                ) {
+                    Text("Без привязки").tag("")
+                    ForEach(targets) { target in
+                        Text(target.key.label + " · " + String(target.id)).tag(target.key.identity)
+                    }
+                    if let selected = linkedDevice, !targets.contains(where: { $0.key.identity == selected.identity }) {
+                        Text(selected.label + " · отключён").tag(selected.identity)
+                    }
+                }
+                if linkedDevice != nil {
+                    Picker("Подключать", selection: $linkRule) {
+                        ForEach(LinkRule.allCases, id: \.self) { rule in Text(rule.rawValue).tag(rule) }
+                    }
+                    if linkRule != .absent {
+                        Picker("Показ", selection: $presentation) {
+                            ForEach(LinkPresentation.allCases, id: \.self) { item in Text(item.rawValue).tag(item) }
+                        }.pickerStyle(.segmented)
+                        Toggle("Подогнать пропорции и ориентацию при подключении", isOn: $matchAspect)
+                        if let selected = linkedDevice, matchAspect,
+                            let shape = targets.first(where: { $0.key.identity == selected.identity })?.size,
+                            let mode = try? configuration().modes(matching: shape).first
+                        {
+                            Text("С учётом пропорций · " + mode.description).font(.callout)
+                        }
+                        if presentation == .stream {
+                            Text(
+                                "После подтверждения начнётся показ виртуального рабочего стола на связанном дисплее. Требуется ранее выданное разрешение записи экрана."
+                            )
+                            .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    if linkRule != .manual {
+                        Text(
+                            "После сохранения правило сработает при запуске или при изменении подключения. Если условие перестанет выполняться, виртуальный экран отключится."
+                        )
+                        .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }.padding(.top, 8)
+        }
+    }
+
+    private func liveMode(_ panel: VirtualPanel) -> String {
+        guard let mode = CGDisplayCopyDisplayMode(panel.id) else { return panel.configuration.description }
+        return "\(mode.width) × \(mode.height) · " + mode.refreshRate.formatted() + " Гц"
+            + (mode.pixelWidth > mode.width ? " · HiDPI" : "")
     }
 
     private func field(_ label: String, _ text: Binding<String>) -> some View {
@@ -200,11 +304,23 @@ struct VirtualEditor: View {
 
     private func configuration() throws -> VirtualConfiguration {
         let mode = try mode()
-        let item = VirtualConfiguration(
+        var item = VirtualConfiguration(
             id: editing?.id ?? UUID(), width: mode.width, height: mode.height,
             refresh: mode.refresh, retina: mode.retina, hdr: hdr, name: name,
             autoConnect: false)
+        let diagonalInches = Double(diagonal.replacingOccurrences(of: ",", with: "."))
+        if !diagonal.isEmpty && diagonalInches == nil { throw StudioError("Укажите диагональ в дюймах.") }
+        let link = linkedDevice.map { target in
+            DisplayLink(
+                display: target, rule: linkRule, presentation: linkRule == .absent ? .desktop : presentation,
+                matchAspect: linkRule != .absent && matchAspect)
+        }
+        item.options = try VirtualOptions(
+            sizes: VirtualSize.parse(additionalSizes),
+            rates: VirtualOptions.rates(from: additionalRates),
+            diagonal: diagonalInches, link: link)
         _ = try item.validatedMode()
+        _ = try item.modes()
         return item
     }
 
@@ -232,12 +348,29 @@ struct VirtualEditor: View {
         refresh = entry.refresh.formatted(.number.grouping(.never).precision(.fractionLength(0...6)))
         retina = entry.retina
         hdr = entry.hdr
+        let options = entry.options ?? VirtualOptions()
+        additionalSizes = options.sizes.map(\.description).joined(separator: "; ")
+        additionalRates = options.rates.map { String($0) }.joined(separator: "; ")
+        diagonal = options.diagonal.map { String($0) } ?? ""
+        linkedDevice = options.link?.display
+        linkRule = options.link?.rule ?? .manual
+        presentation = options.link?.presentation ?? .desktop
+        matchAspect = options.link?.matchAspect ?? false
+        showModes = !additionalSizes.isEmpty || !additionalRates.isEmpty || !diagonal.isEmpty
+        showLinks = linkedDevice != nil
         issue = nil
     }
 
     private func resetEdit() {
         editing = nil
         name = ""
+        additionalSizes = ""
+        additionalRates = ""
+        diagonal = ""
+        linkedDevice = nil
+        linkRule = .manual
+        presentation = .desktop
+        matchAspect = false
         issue = nil
     }
 

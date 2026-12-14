@@ -73,7 +73,7 @@ public struct HTTPCommand: Equatable, Sendable {
                 throw Failure.invalid
             }
             switch action {
-            case "reset", "state":
+            case "reset", "state", "signal":
                 guard args.count == 2 else { throw Failure.invalid }
             case "night", "tone", "ambient", "hdr":
                 guard args.count == 3, ["on", "off"].contains(args[2]) else { throw Failure.invalid }
@@ -87,13 +87,14 @@ public struct HTTPCommand: Equatable, Sendable {
                         of: #"^-?[0-9]+:[0-9]+ × [0-9]+(?:  HiDPI)?:[0-9]+$"#, options: .regularExpression
                     ) != nil
                 else { throw Failure.invalid }
-            case "light", "dim", "temperature", "contrast", "gamma", "tint", "red", "green", "blue", "boost", "nits":
+            case "light", "dim", "temperature", "contrast", "gamma", "redGamma", "greenGamma", "blueGamma", "tint",
+                "red", "green", "blue", "boost", "nits":
                 guard args.count == 3, let value = Double(args[2]), value.isFinite else { throw Failure.invalid }
             default: throw Failure.invalid
             }
         }
         arguments = args
-        readOnly = queries.contains(action) || action == "state"
+        readOnly = queries.contains(action) || action == "state" || action == "signal"
     }
 
     /// nil means that another chunk is needed. The header allowlist excludes

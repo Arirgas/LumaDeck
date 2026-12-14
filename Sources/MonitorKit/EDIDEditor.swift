@@ -78,6 +78,20 @@ enum EDIDEditor {
         return result
     }
 
+    static func vics(in data: Data) throws -> Set<Int> {
+        try validate(data)
+        let bytes = Array(data)
+        var codes = Set<Int>()
+        for offset in stride(from: 128, to: bytes.count, by: 128) where bytes[offset] == 2 && bytes[offset + 1] >= 3 {
+            for block in try collection(Array(bytes[offset..<offset + 128])) where block[0] >> 5 == 2 {
+                for value in block.dropFirst() where (1...127).contains(value) || (129...192).contains(value) {
+                    codes.insert(Int(value & 127))
+                }
+            }
+        }
+        return codes
+    }
+
     static func edited(_ source: Data, constraints: Constraints) throws -> Data {
         try validate(source)
         var b = [UInt8](source)

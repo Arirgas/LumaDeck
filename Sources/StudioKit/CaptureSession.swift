@@ -1,7 +1,7 @@
 import AppKit
 import ScreenCaptureKit
 
-enum CaptureKind: String, CaseIterable {
+enum CaptureKind: String, CaseIterable, Codable {
     case display = "Дисплей", window = "Окно", group = "Группа окон", apps = "Приложения"
 
     var pickerModes: SCContentSharingPickerMode {
@@ -32,10 +32,15 @@ struct CaptureRequest: Identifiable {
     let cursor: Bool
     let hdr: Bool
     let effects: VideoEffects
+    let position: RelativeWindowFrame?
+    let style: PanelStyle
+    let presetID: UUID?
+    let detail: CaptureDetail
 
     init(
         kind: CaptureKind, display: CGDirectDisplayID, target: CGDirectDisplayID, occupied: Set<CGDirectDisplayID>,
-        fps: Int, cursor: Bool, hdr: Bool, effects: VideoEffects
+        fps: Int, cursor: Bool, hdr: Bool, effects: VideoEffects, position: RelativeWindowFrame? = nil,
+        style: PanelStyle = PanelStyle(), presetID: UUID? = nil, detail: CaptureDetail = .automatic
     ) throws {
         if kind == .display && (display == 0 || target == display) {
             throw StudioError("Для вывода выберите другой дисплей или плавающее окно.")
@@ -43,7 +48,9 @@ struct CaptureRequest: Identifiable {
         guard target == 0 || !occupied.contains(target) else {
             throw StudioError("На этом экране уже идёт показ. Выберите другой экран или режим поверх окон.")
         }
-        guard (1...120).contains(fps) else { throw StudioError("Частота видео должна быть от 1 до 120 кадров/с.") }
+        guard (0...200).contains(fps) else {
+            throw StudioError("Укажите частоту до 200 кадров/с или выберите «Без лимита».")
+        }
         self.kind = kind
         self.sourceID = kind == .display ? display : nil
         self.targetID = target
@@ -51,6 +58,10 @@ struct CaptureRequest: Identifiable {
         self.cursor = cursor
         self.hdr = hdr
         self.effects = effects
+        self.position = position
+        self.style = style
+        self.presetID = presetID
+        self.detail = detail
     }
 
     func streamConfiguration(size: VideoSize) throws -> SCStreamConfiguration {
@@ -65,10 +76,11 @@ struct CaptureRequest: Identifiable {
         } else {
             config = SCStreamConfiguration()
             config.pixelFormat = kCVPixelFormatType_32BGRA
+            config.colorSpaceName = CGColorSpace.sRGB
         }
         config.width = size.width
         config.height = size.height
-        config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
+        config.minimumFrameInterval = fps == 0 ? .zero : CMTime(value: 1, timescale: CMTimeScale(fps))
         config.queueDepth = 3
         config.showsCursor = cursor
         config.preservesAspectRatio = true
@@ -88,7 +100,11 @@ final class CaptureSession: ObservableObject, Identifiable {
     let title: String
     let size: VideoSize
     private let receiver: FrameReceiver
+    let pointer: PointerRelay
 
+    @Published var style: PanelStyle {
+        didSet { style.apply(to: window) }
+    }
     @Published private(set) var frozen = false
     @Published private(set) var freezeError: String?
     @Published var effects: VideoEffects {
@@ -103,15 +119,23 @@ final class CaptureSession: ObservableObject, Identifiable {
         self.request = request
         self.title = title
         self.effects = request.effects
+        self.style = request.style
         let size = try VideoSize(
             source: filter.contentRect.size, pixelScale: CGFloat(filter.pointPixelScale),
-            fullScreen: target != nil)
+            fullScreen: target != nil, detail: request.detail)
         self.size = size
         let config = try request.streamConfiguration(size: size)
         let window = try PreviewPanel(size: size, target: target, hdr: request.hdr, offset: offset)
         self.window = window
+        pointer = PointerRelay(request: request, filter: filter, panel: window)
         window.title = title
         window.updateEffects(request.effects)
+        request.style.apply(to: window)
+        if target == nil, let saved = request.position,
+            let screen = NSScreen.screens.first(where: { $0.placementKey == saved.identity }) ?? NSScreen.main
+        {
+            window.setFrame(saved.resolved(on: screen.visibleFrame), display: false)
+        }
         let handler = FrameReceiver(
             frame: { [weak window] buffer in
                 window?.canvas.frameBuffer = buffer
@@ -125,6 +149,7 @@ final class CaptureSession: ObservableObject, Identifiable {
     }
 
     func toggleFreeze() {
+        pointer.disable()
         freezeError = nil
         if frozen {
             window.canvas.resume()
@@ -138,6 +163,7 @@ final class CaptureSession: ObservableObject, Identifiable {
     }
 
     func close(windowIsClosing: Bool = false) {
+        pointer.disable()
         window.delegate = nil
         if !windowIsClosing { window.close() }
         window.canvas.resume()

@@ -1,0 +1,176 @@
+import Foundation
+import CryptoKit
+
+/// An outgoing control belongs to exactly one physical display. It cannot
+/// be added or invoked via the incoming HTTP or URL handlers.
+public struct Accessory: Codable, Equatable, Identifiable, Sendable {
+    public enum Style: String, CaseIterable, Codable, Sendable {
+        case slider = "Регулятор", toggle = "Выключатель", button = "Кнопка", event = "Событие"
+    }
+    public enum Transport: String, CaseIterable, Codable, Sendable {
+        case url = "HTTP / HTTPS", notice = "Уведомление macOS", script = "Файл Bash"
+    }
+    public enum Event: String, CaseIterable, Codable, Sendable {
+        case connect = "Подключение", disconnect = "Отключение", wake = "Пробуждение", sleep = "Сон", hdr =
+            "HDR включён", sdr = "HDR выключен", mode = "Смена режима"
+    }
+    public var id = UUID()
+    public var key: String
+    public var name = ""
+    public var style = Style.slider
+    public var transport = Transport.url
+    public var event = Event.connect
+    public var endpoint = ""
+    public var readback = ""
+    public var payload = "{value}"
+    public var minValue = 0
+    public var maxValue = 100
+    public var digest = ""
+    public var enabled = false
+    public var interval = 0
+    public init(key: String) { self.key = key }
+    public var bounds: ClosedRange<Int> {
+        style == .slider && (-100000...100000).contains(minValue) && (-100000...100000).contains(maxValue)
+            && minValue < maxValue ? minValue...maxValue : 0...1
+    }
+    public var canRead: Bool { (style == .slider || style == .toggle) && transport != .notice && !readback.isEmpty }
+    public func replacing(_ text: String, value: Int, display: UInt32) -> String {
+        text.replacingOccurrences(of: "{value}", with: String(value)).replacingOccurrences(
+            of: "{display}", with: String(display))
+    }
+    public func url(value: Int, display: UInt32, reading: Bool) throws -> URL {
+        let text = replacing(reading ? readback : endpoint, value: value, display: display)
+        guard text.utf8.count <= 4096, !text.contains("{"), !text.contains("}"),
+            let url = URL(string: text), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+            url.user == nil, url.password == nil, let host = url.host, !host.isEmpty, url.fragment == nil
+        else { throw DisplayError("Проверьте адрес HTTP или HTTPS.") }
+        return url
+    }
+    public static func loadScript(_ url: URL) throws -> (code: String, digest: String) {
+        guard url.isFileURL, try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+            throw DisplayError("Выберите обычный файл Bash.")
+        }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        guard let data = try handle.read(upToCount: 65537), data.count <= 65536, !data.contains(0),
+            let text = String(data: data, encoding: .utf8), !text.isEmpty
+        else { throw DisplayError("Нужен файл UTF-8 до 64 КБ.") }
+        return (text, Data(SHA256.hash(data: data)).base64EncodedString())
+    }
+    public func validate() throws {
+        guard !key.isEmpty, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !endpoint.isEmpty else {
+            throw DisplayError("Укажите название и действие.")
+        }
+        if style == .slider && (bounds.lowerBound != minValue || bounds.upperBound != maxValue) {
+            throw DisplayError("Укажите возрастающий диапазон от −100000 до 100000.")
+        }
+        switch transport {
+        case .url:
+            _ = try url(value: bounds.lowerBound, display: 1, reading: false)
+            if canRead { _ = try url(value: 0, display: 1, reading: true) }
+        case .script:
+            guard endpoint.hasPrefix("/"), !digest.isEmpty else { throw DisplayError("Сначала выберите файл.") }
+        case .notice:
+            guard endpoint.utf8.count < 256, !payload.isEmpty, payload.utf8.count <= 2048,
+                endpoint.range(of: "^[A-Za-z0-9._-]+$", options: .regularExpression) != nil
+            else { throw DisplayError("Проверьте имя и текст уведомления.") }
+        }
+    }
+    public func parse(_ reply: String) throws -> Int {
+        let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+        if style == .toggle {
+            if ["true", "on"].contains(text.lowercased()) { return 1 }
+            if ["false", "off"].contains(text.lowercased()) { return 0 }
+        }
+        guard let value = Int(text), bounds.contains(value) else {
+            throw DisplayError("Ожидается целое число в заданном диапазоне.")
+        }
+        return value
+    }
+}
+
+private final class AccessorySession: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
+    ) { completionHandler(nil) }
+}
+extension Accessory {
+    public func perform(value: Int, display: UInt32, reading: Bool) async throws -> Int {
+        try validate()
+        guard enabled, bounds.contains(value), !reading || canRead else { throw DisplayError("Действие недоступно.") }
+        try Task.checkCancellation()
+        let response: String
+        switch transport {
+        case .notice:
+            DistributedNotificationCenter.default().postNotificationName(
+                .init(endpoint), object: replacing(payload, value: value, display: display), userInfo: nil,
+                deliverImmediately: true)
+            return value
+        case .url:
+            let cfg = URLSessionConfiguration.ephemeral
+            cfg.httpShouldSetCookies = false
+            cfg.urlCredentialStorage = nil
+            cfg.timeoutIntervalForResource = 8
+            let session = URLSession(configuration: cfg, delegate: AccessorySession(), delegateQueue: nil)
+            defer { session.invalidateAndCancel() }
+            let target = try url(value: value, display: display, reading: reading)
+            let (stream, result) = try await session.bytes(
+                for: URLRequest(url: target, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6))
+            guard let http = result as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                throw DisplayError("Устройство вернуло ошибку HTTP.")
+            }
+            if !reading { return value }
+            var data = Data()
+            for try await byte in stream {
+                guard data.count < 16384 else { throw DisplayError("Ответ устройства слишком длинный.") }
+                data.append(byte)
+            }
+            response = String(decoding: data, as: UTF8.self)
+        case .script:
+            let script = try Self.loadScript(URL(fileURLWithPath: endpoint))
+            guard script.digest == digest else {
+                throw DisplayError("Файл изменился. Проверьте код и заново выберите его в редакторе.")
+            }
+            let process = Process(), pipe = Pipe()
+            process.executableURL = URL(fileURLWithPath: "/bin/bash")
+            process.arguments = [
+                "--noprofile", "--norc", "-c", script.code, "LumaDeck", reading ? "get" : "set", String(value),
+                String(display), event.rawValue,
+            ]
+            process.environment = [
+                "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory(), "LANG": "en_US.UTF-8",
+            ]
+            process.standardInput = FileHandle.nullDevice
+            process.standardOutput = pipe
+            process.standardError = FileHandle.nullDevice
+            try Task.checkCancellation()
+            try process.run()
+            let output = pipe.fileHandleForReading
+            defer { try? output.close(); if process.isRunning { process.terminate() } }
+            guard fcntl(output.fileDescriptor, F_SETFL, O_NONBLOCK) == 0 else {
+                throw DisplayError("Не удалось прочитать вывод.")
+            }
+            var result = Data(), buffer = [UInt8](repeating: 0, count: 1024)
+            let deadline = ContinuousClock.now.advanced(by: .seconds(8))
+            while true {
+                try Task.checkCancellation()
+                guard ContinuousClock.now < deadline else { throw DisplayError("Сценарий не ответил за 8 секунд.") }
+                let amount = Darwin.read(output.fileDescriptor, &buffer, buffer.count)
+                if amount > 0 {
+                    guard result.count + amount <= 16384 else { throw DisplayError("Ответ сценария слишком длинный.") }
+                    result.append(contentsOf: buffer.prefix(amount))
+                } else if amount < 0 && errno != EAGAIN && errno != EINTR {
+                    throw DisplayError("Ошибка чтения ответа.")
+                } else if !process.isRunning && amount == 0 {
+                    break
+                } else {
+                    try await Task.sleep(nanoseconds: 20_000_000)
+                }
+            }
+            guard process.terminationStatus == 0 else { throw DisplayError("Сценарий вернул ошибку.") }
+            response = String(decoding: result, as: UTF8.self)
+        }
+        return try reading ? parse(response) : value
+    }
+}

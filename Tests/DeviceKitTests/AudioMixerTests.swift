@@ -14,6 +14,7 @@ final class AudioMixerTests: XCTestCase {
     ) throws -> [Float] {
         let engine = try XCTUnwrap(LDAudioCreate(48000, settings.controls))
         defer { XCTAssertEqual(LDAudioDestroy(engine), noErr) }
+        settings.processing.apply(engine, volume: settings.volume)
         if let change { LDAudioAdjust(engine, change.controls) }
         var input = samples
         var output = [Float](repeating: .nan, count: outputChannels * (outputFrames ?? samples.count / 2))
@@ -136,5 +137,78 @@ final class AudioMixerTests: XCTestCase {
         let treble = MixerSettings(volume: 1, treble: 6)
         XCTAssertGreaterThan(try power(45, bass), try power(45, treble) * 2)
         XCTAssertGreaterThan(try power(12000, treble), try power(12000, bass) * 2)
+    }
+
+    func testChannelMatrixAndPolarity() throws {
+        var state = flat
+        state.processing.swap = true
+        state.processing.negativeL = true
+        let swapped = try render([0.75, 0.25], settings: state)
+        XCTAssertEqual(swapped, [-0.25, 0.75])
+        state.processing.negativeL = false
+        state.processing.mono = true
+        XCTAssertEqual(try render([0.75, 0.25], settings: state), [0.5, 0.5])
+        state.processing.left = -6
+        XCTAssertEqual(try render([0.75, 0.25], settings: state)[0], 0.25059, accuracy: 0.0001)
+    }
+    func testDynamicsAndSoftKnee() throws {
+        var state = flat
+        state.processing.gate = true
+        XCTAssertEqual(try render([0.00001, 0.00001], settings: state), [0, 0])
+        state.processing.gate = false; state.processing.soft = true
+        let limited = try render([1, 0.5], settings: state)
+        XCTAssertLessThan(limited[0], 1)
+        XCTAssertGreaterThan(limited[0], 0.75)
+        XCTAssertEqual(limited[1], 0.5)
+        state.processing.compressor = true
+        state.processing.threshold = -20
+        let data = try render([Float](repeating: 0.8, count: 48000), settings: state)
+        XCTAssertLessThan(try XCTUnwrap(data.last), 0.25)
+    }
+    func testBandCentersAndCutoffs() throws {
+        func energy(_ frequency: Double, _ settings: MixerSettings) throws -> Double {
+            let signal = (0..<9600).flatMap { index -> [Float] in
+                let v = Float(0.05 * sin(2 * Double.pi * frequency * Double(index) / 48000))
+                return [v, v]
+            }
+            return try render(signal, settings: settings).suffix(8192).reduce(0) { $0 + Double($1 * $1) }
+        }
+        for (i, f) in [31.25, 62.5, 125, 250, 500, 1000, 2000, 4000, 8000, 16000].enumerated() {
+            var state = flat; state.processing.bands[i] = 6
+            XCTAssertGreaterThan(try energy(f, state), try energy(f, flat) * 3)
+        }
+        var state = flat
+        state.processing.highPass = true; state.processing.highHz = 200
+        XCTAssertLessThan(try energy(40, state), try energy(40, flat) / 20)
+        state.processing.lowPass = true; state.processing.lowHz = 2000
+        XCTAssertLessThan(try energy(9000, state), try energy(9000, flat) / 20)
+    }
+}
+
+extension AudioMixerTests {
+    func testFinalBalanceFollowsPhysicalOutput() throws {
+        var mono = MixerSettings(volume: 1, balance: -1)
+        mono.processing.mono = true
+        XCTAssertEqual(try render([0.75, 0.25], settings: mono), [0.5, 0])
+        mono.processing.mono = false
+        mono.processing.swap = true
+        XCTAssertEqual(try render([0.75, 0.25], settings: mono), [0.25, 0])
+    }
+    func testMasterVolumeIsDownstreamOfCompressorAndGain() throws {
+        var state = MixerSettings(volume: 1)
+        state.processing.compressor = true
+        state.processing.ratio = 20
+        state.processing.threshold = -30
+        let input = [Float](repeating: 0.8, count: 48000)
+        let full = try XCTUnwrap(render(input, settings: state).last)
+        XCTAssertGreaterThan(full, 0)
+        state.volume = 0.1
+        let quiet = try XCTUnwrap(render(input, settings: state).last)
+        XCTAssertEqual(quiet, full * 0.1, accuracy: 0.0001)
+        state.processing.compressor = false
+        state.processing.gain = 6
+        state.volume = 0.5
+        let output = try render([0.75, 0.75], settings: state)
+        XCTAssertEqual(output[0], 0.75 * 0.5 * pow(10.0, 0.3), accuracy: 0.0001)
     }
 }

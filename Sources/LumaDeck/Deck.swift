@@ -5,6 +5,7 @@ import Combine
 import DeckCore
 import LightKit
 import StudioKit
+import MonitorKit
 import ServiceManagement
 
 enum Page: String, CaseIterable, Identifiable {
@@ -48,6 +49,15 @@ struct Preferences: Codable {
     var syncNits: Bool?
     var protection: UUID?
     var matchScale: Bool?
+    var matchRate: Bool?
+    var matchResolution: Bool?
+    var adaptive: Bool?
+    var primary: String?
+    var alignment: [Placement]?
+    var keepAwake: Bool?
+    var displayOptions: [String: ScreenPolicy]?
+    var grid: Int?
+    var accessories: [Accessory]?
     var extraGroups: [DisplayGroup]?
     var rules: [SceneRule]?
     var keyBindings: [String: KeyBinding]?
@@ -59,6 +69,8 @@ struct Preferences: Codable {
     var followBuiltIn: Bool?
     var largeControls: Bool?
     var menuFeedback: Bool?
+    var showNits: Bool?
+    var externalFeedback: Bool?
     var profilePair: [String: ICCSwitch]?
     var onConnection: UUID? = nil
     var includeLayoutOnConnection: Bool? = nil
@@ -91,6 +103,13 @@ struct Preferences: Codable {
     var showPrompt: (Bool) -> Void = { _ in }
     var hud: (String, String, Double?) -> Void = { _, _, _ in }
     let curtains = Curtains()
+    let windows = WindowRecall()
+    let integrations = IntegrationHub()
+    var showRemote: (Screen) -> Void = { _ in }
+    let tools = ScreenTools()
+    private var automaticAlignment = false
+    private var undoPolicy: (() -> Void)?
+    private var policyAttempts = [String: Date]()
     let mixer = AudioMixer()
     let console = HTTPConsole()
     private var followedLevel: Double?
@@ -102,7 +121,7 @@ struct Preferences: Codable {
     let studio = StudioController()
     var current: Screen? { screens.first { $0.id == selected } ?? screens.first }
     var available: [Screen] { screens.filter { $0.active && $0.mirroredBy == 0 } }
-    var locked: Bool { remaining > 0 || busy }
+    var locked: Bool { remaining > 0 || busy || MonitorControl.configurationBusy }
     private static let prefsKey = "LumaDeck.Preferences.v1"
     private var subscriptions = Set<AnyCancellable>()
     private var pending: (commit: () throws -> Void, undo: () throws -> Void)?
@@ -134,10 +153,25 @@ struct Preferences: Codable {
         lastEventScreens = screens
         for item in screens { lastHDR[item.key] = item.hdr }
         autoVirtualQueue = studio.automaticDisplays
+        studio.onAssociatedDisplays = { [weak self] items in
+            guard let self, !self.stopped else { return }
+            for item in items where !self.autoVirtualQueue.contains(item) { self.autoVirtualQueue.append(item) }
+            if self.pendingAutoDisplay == nil { self.nextVirtual() }
+        }
+        MonitorControl.coordinateChanges { [weak self] in
+            self.map { !$0.stopped && $0.remaining == 0 && !$0.busy } ?? false
+        }
+        studio.mayStartAutomaticStreams = { [weak self] in self.map { !$0.locked && !$0.stopped } ?? false }
+        windows.mayRestore = { [weak self] in self.map { !$0.locked && !$0.stopped } ?? false }
+        windows.changed(screens)
+        integrations.start(self)
+        queueProtection()
         installRules()
         startFollowing()
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)
-            .sink { [weak self] _ in self?.curtains.clear() }.store(in: &subscriptions)
+            .sink { [weak self] _ in
+                self?.curtains.clear(); self?.integrations.lifecycle(.sleep)
+            }.store(in: &subscriptions)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in self?.nextVirtual() }
         let config = NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
         config
@@ -163,6 +197,7 @@ struct Preferences: Codable {
         Task {
             let entries = await Task.detached { ICCFile.installed() }.value
             self.profiles = entries
+            self.queueProtection()
         }
     }
 
@@ -171,7 +206,10 @@ struct Preferences: Codable {
         screens = next
         if !next.contains(where: { $0.id == selected }) { selected = next.first?.id ?? 0 }
         light.refresh()
-        if connectionEvent { handledConnection = false; curtains.clear(); processChange() }
+        if !stopped { syncTools() }
+        if connectionEvent && !stopped {
+            windows.changed(screens); handledConnection = false; curtains.clear(); processChange()
+        }
         let connected = Set(available.map(\.key))
         defer { lastSet = connected }
         guard connected != lastSet, connectionEvent, !locked, !handledConnection, Date() >= preventAutomaticUntil else {
@@ -213,13 +251,13 @@ struct Preferences: Codable {
         }
     }
 
-    private func targets(_ screen: Screen) -> [Screen] {
+    func targets(_ screen: Screen, reportConflict: Bool = true) -> [Screen] {
         let named = activeGroup(screen)
         let group = named?.members ?? preferences.group
         if (named != nil || preferences.sync) && group.contains(screen.key) {
             let members = available.filter { group.contains($0.key) }
             guard Set(members.map(\.key)).count == members.count else {
-                message = "Не удалось синхронизировать экраны с одинаковыми идентификаторами."
+                if reportConflict { message = "Не удалось синхронизировать экраны с одинаковыми идентификаторами." }
                 return []
             }
             return members
@@ -298,29 +336,32 @@ struct Preferences: Codable {
         }
     }
 
-    func useMode(_ mode: Mode, screen: Screen) {
-        guard !locked, mode != screen.current else { return }
-        let item = Mapping(key: screen.key, mode: mode, origin: Position(screen.bounds.origin))
+    func useMode(_ mode: Mode, screen: Screen, forceScale: Bool = false) {
+        guard !locked, screen.isCurrent, forceScale || mode != screen.current else { return }
         let group = activeGroup(screen)
-        if (group?.matchScale ?? preferences.matchScale) == true, targets(screen).count > 1 {
-            let peers = targets(screen).filter { $0.id != screen.id }
-            var plan = [item]
-            let reference = CGDisplayScreenSize(screen.id).width
-            if reference > 0 {
-                for peer in peers {
-                    let width = CGDisplayScreenSize(peer.id).width
-                    guard width > 0, let current = peer.current else { continue }
-                    let match = ModeMatching.similarSize(
-                        to: mode.size, widthMM: reference, current: current.size, peerWidthMM: width, among: peer.sizes)
-                    if let match, let newMode = peer.mode(for: match) {
-                        plan.append(Mapping(key: peer.key, mode: newMode, origin: Position(peer.bounds.origin)))
-                    }
+        let syncResolution = (group?.matchResolution ?? (group == nil ? preferences.matchResolution : nil)) == true
+        let syncScale = (group?.matchScale ?? preferences.matchScale) == true || (forceScale && !syncResolution)
+        let syncRate = (group?.matchRate ?? (group == nil ? preferences.matchRate : nil)) == true
+        var plan = [Mapping(key: screen.key, mode: mode, origin: Position(screen.bounds.origin))]
+        if syncScale || syncResolution || syncRate {
+            for peer in targets(screen) where peer.id != screen.id {
+                guard let current = peer.current else { continue }
+                let matching = ModeMatching.synchronized(
+                    to: mode, widthMM: CGDisplayScreenSize(screen.id).width,
+                    current: current, peerWidthMM: CGDisplayScreenSize(peer.id).width, among: peer.modes,
+                    resolution: syncResolution, scale: syncScale, frequency: syncRate)
+                if let matching, matching != current {
+                    plan.append(Mapping(key: peer.key, mode: matching, origin: Position(peer.bounds.origin)))
+                } else if matching == nil {
+                    logEvent("Нет подходящего режима для «\(peer.name)».")
                 }
             }
-            tryMap(plan, arrange: false)
-        } else {
-            tryMap([item], arrange: false)
         }
+        guard plan.count > 1 || mode != screen.current else {
+            message = "Нет изменений. Проверьте состав группы и доступные режимы."
+            return
+        }
+        tryMap(plan, arrange: false)
     }
 
     func apply(_ profile: SceneProfile) {
@@ -607,7 +648,8 @@ struct Preferences: Codable {
         RunLoop.main.add(timer, forMode: .common)
     }
 
-    func finish(_ keep: Bool) {
+    func finish(_ requested: Bool) {
+        var keep = requested
         guard let change = pending else { return }
         countdown?.invalidate()
         pending = nil
@@ -618,18 +660,29 @@ struct Preferences: Codable {
         } catch {
             message = error.localizedDescription
             if keep {
+                keep = false
                 do { try change.undo() } catch {
                     message = "Ошибка при возврате настроек. " + error.localizedDescription
                 }
             }
         }
-        if !stopped && !keep && preferences.protection != nil {
+        if !keep && !stopped {
+            if automaticAlignment { preferences.adaptive = false }
+            undoPolicy?()
+        }
+        let wasPolicy = undoPolicy != nil
+        undoPolicy = nil
+        automaticAlignment = false
+        if !stopped && !keep && !wasPolicy && preferences.protection != nil {
             preferences.protection = nil
             logEvent("Закрепление снято после отмены настроек.")
         }
         preventAutomaticUntil = Date().addingTimeInterval(3)
         refresh()
         if keep && !stopped {
+            if (preferences.adaptive == true && preferences.protection == nil) || wasPolicy {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) { [weak self] in self?.queueProtection() }
+            }
             for s in screens where s.hdr >= 0 && lastHDR[s.key] != s.hdr {
                 if let original = lastHDR[s.key], original >= 0 { offerColor(s) }
                 lastHDR[s.key] = s.hdr
@@ -651,6 +704,8 @@ struct Preferences: Codable {
         followingTimer?.cancel()
         protectionTask?.cancel(); autoVirtualQueue.removeAll()
         finish(false)
+        integrations.stop()
+        tools.stop()
         mixer.stop()
         console.stop()
         light.restoreAll()
@@ -685,9 +740,10 @@ extension Deck {
 
     func create(_ configuration: VirtualConfiguration) {
         guard !studio.isConnected(configuration) else { message = "Этот экран уже подключён."; return }
+        let target = studio.mirrorTarget(for: configuration).flatMap { id in Screen.all().first { $0.id == id } }
         addVirtual(
             width: configuration.width, height: configuration.height, hz: configuration.refresh,
-            retina: configuration.retina, configuration: configuration)
+            retina: configuration.retina, mirror: target, configuration: configuration)
     }
     private func nextVirtual() {
         guard !stopped, !autoVirtualQueue.isEmpty else { return }
@@ -730,7 +786,9 @@ extension Deck {
                 self.fire(.application, detail: bundle)
             }.store(in: &subscriptions)
         center.publisher(for: NSWorkspace.didWakeNotification).debounce(for: .seconds(2), scheduler: RunLoop.main)
-            .sink { [weak self] _ in self?.fire(.wake) }.store(in: &subscriptions)
+            .sink { [weak self] _ in
+                self?.integrations.lifecycle(.wake); self?.fire(.wake)
+            }.store(in: &subscriptions)
         Timer.publish(every: 15, on: .main, in: .common).autoconnect().sink { [weak self] date in
             guard let self else { return }
             let minute = Int(date.timeIntervalSince1970 / 60)
@@ -807,6 +865,7 @@ extension Deck {
     private func processChange() {
         let before = lastEventScreens.filter(\.inUse), after = screens.filter(\.inUse)
         let oldKeys = Set(before.map(\.key)), newKeys = Set(after.map(\.key))
+        integrations.changed(before, after)
         lastEventScreens = screens
         for s in after {
             guard !locked else { continue }
@@ -842,14 +901,42 @@ extension Deck {
         queueProtection()
     }
 
+    func applyAdaptive(automatic: Bool) {
+        guard !locked, available.count >= 2, let currentMain = available.first(where: \.main),
+            Set(available.map(\.key)).count == available.count
+        else { return }
+        do {
+            let frames = Dictionary(uniqueKeysWithValues: available.map { ($0.key, $0.bounds) })
+            let main = preferences.primary.flatMap { frames[$0] == nil ? nil : $0 } ?? currentMain.key
+            let positions = try AdaptivePlan.positions(frames, rules: preferences.alignment ?? [], primary: main)
+            guard positions != frames.mapValues({ Position($0.origin) }) else {
+                if !automatic { message = "Экраны уже расположены по этим правилам." }
+                return
+            }
+            move(to: positions, main: main)
+            automaticAlignment = automatic && pending != nil
+        } catch { if automatic { logEvent(error.localizedDescription) } else { message = error.localizedDescription } }
+    }
+
     func queueProtection() {
         protectionTask?.cancel()
-        guard let id = preferences.protection else { return }
+        let id = preferences.protection
+        guard !stopped,
+            id != nil || preferences.adaptive == true
+                || preferences.displayOptions?.values.contains(where: { $0.protected }) == true
+        else { return }
         protectionTask = Task { [weak self] in
             do { try await Task.sleep(nanoseconds: 1_500_000_000) } catch { return }
-            guard let self, !self.locked, self.preferences.protection == id, Date() >= self.preventAutomaticUntil,
-                let p = self.preferences.profiles.first(where: { $0.id == id })
+            guard let self, !self.stopped, !self.locked, self.preferences.protection == id,
+                Date() >= self.preventAutomaticUntil
             else { return }
+            guard NSApp.modalWindow == nil else { return }
+            if self.enforceSettings() { return }
+            guard let id else {
+                if self.preferences.adaptive == true { self.applyAdaptive(automatic: true) }
+                return
+            }
+            guard let p = self.preferences.profiles.first(where: { $0.id == id }) else { return }
             let wanted = p.map.sorted { $0.key < $1.key }
             let current = Mapping.snapshot(Screen.all()).sorted { $0.key < $1.key }
             guard !wanted.isEmpty, current.map(\.key) == wanted.map(\.key), !ModeMatching.sameLayout(current, wanted),
@@ -858,5 +945,74 @@ extension Deck {
             self.logEvent("Восстановление расстановки «\(p.name)»")
             self.tryMap(wanted)
         }
+    }
+}
+
+extension Deck {
+    /// Confirm only one correction at a time. If the driver oscillates,
+    /// disarm that property instead of repeatedly interrupting the user.
+    private func enforceSettings() -> Bool {
+        let live = Screen.all().filter(\.inUse)
+        guard Set(live.map(\.key)).count == live.count else { return false }
+        for s in live where s.isCurrent && CGDisplayIsAsleep(s.id) == 0 {
+            guard let p = preferences.displayOptions?[s.key], p.protected else { continue }
+            func enforce(_ name: String, remove: @escaping (inout ScreenPolicy) -> Void, action: () -> Void) -> Bool {
+                let id = s.key + name
+                let cancel = { [weak self] in
+                    guard let self, var config = self.preferences.displayOptions?[s.key] else { return }
+                    remove(&config)
+                    self.preferences.displayOptions?[s.key] = config
+                    self.logEvent("Защита снята · " + s.name + " · " + name)
+                }
+                if let recent = policyAttempts[id], Date().timeIntervalSince(recent) < 60 { cancel(); return false }
+                policyAttempts[id] = Date()
+                action()
+                if pending != nil { undoPolicy = cancel; logEvent("Проверка · " + s.name + " · " + name); return true }
+                return false
+            }
+            if preferences.protection == nil, let target = p.mirror {
+                let current = live.first(where: { $0.id == s.mirroredBy })?.key ?? ""
+                if target != current {
+                    let source = live.first { $0.key == target && $0.mirroredBy == 0 && $0.id != s.id }
+                    if target.isEmpty || source != nil {
+                        return enforce("Видеоповтор", remove: { $0.mirror = nil }) { mirror(s, source: source) }
+                    }
+                }
+            }
+            guard s.mirroredBy == 0 else { continue }
+            if let rotation = p.protectRotation, s.canRotate, s.rotation != rotation {
+                return enforce("Поворот", remove: { $0.protectRotation = nil }) { rotate(s, degrees: rotation) }
+            }
+            if preferences.protection == nil, let current = s.current,
+                let chosen = ModeMatching.protectedMode(current, size: p.size, rate: p.rate, choices: s.modes),
+                chosen != current
+            {
+                return enforce(
+                    "Режим",
+                    remove: {
+                        $0.size = nil; $0.rate = nil
+                    }
+                ) {
+                    tryMap([Mapping(key: s.key, mode: chosen, origin: Position(s.bounds.origin))], arrange: false)
+                }
+            }
+            guard !light.hasTemporaryProfile(s.id) else { continue }
+            if let state = p.hdr, s.hdr >= 0, state != s.hdr {
+                return enforce("HDR", remove: { $0.hdr = nil }) { changeHDR(s, to: state == 1) }
+            }
+            if let name = p.preset, s.activePreset != name,
+                let index = s.presets.first(where: { $0.value == name })?.key
+            {
+                return enforce("Пресет", remove: { $0.preset = nil }) { changePreset(s, index: index) }
+            }
+            if let path = p.profile, preferences.profilePair?[s.key]?.enabled != true, path != (s.customICC ?? ""),
+                path.isEmpty || profiles.contains(where: { $0.id == path })
+            {
+                return enforce("Цвет", remove: { $0.profile = nil }) {
+                    changeICC(s, url: path.isEmpty ? nil : URL(fileURLWithPath: path))
+                }
+            }
+        }
+        return false
     }
 }

@@ -79,6 +79,8 @@ static void failure(NSError **error, NSString *message) {
                                retina:(BOOL)retina
                                   hdr:(BOOL)hdr
                                serial:(uint32_t)serial
+                      additionalModes:(NSArray<NSArray<NSNumber *> *> *)additionalModes
+                             diagonal:(double)diagonal
                                 error:(NSError **)error {
     self = [super init];
     if (!self) return nil;
@@ -105,9 +107,29 @@ static void failure(NSError **error, NSString *message) {
         desc.productID = 1;
         desc.serialNum = serial;
         desc.serialNumber = serial;
-        desc.maxPixelsWide = width * scale;
-        desc.maxPixelsHigh = height * scale;
-        desc.sizeInMillimeters = CGSizeMake(width * 25.4 / 110, height * 25.4 / 110);
+        uint32_t maxWidth = width, maxHeight = height;
+        if (additionalModes.count >= (retina ? 100 : 200) || !(diagonal == 0 || (diagonal >= 0.1 && diagonal <= 1000))) {
+            failure(error, @"Проверьте число режимов и диагональ.");
+            return nil;
+        }
+        for (NSArray<NSNumber *> *entry in additionalModes) {
+            if (entry.count != 3 || entry[0].unsignedIntValue < 320 || entry[1].unsignedIntValue < 320 ||
+                entry[0].unsignedIntValue > 8192 / scale || entry[1].unsignedIntValue > 8192 / scale ||
+                !(entry[2].doubleValue >= 24 && entry[2].doubleValue <= 240)) {
+                failure(error, @"Некорректный дополнительный режим.");
+                return nil;
+            }
+            maxWidth = MAX(maxWidth, entry[0].unsignedIntValue);
+            maxHeight = MAX(maxHeight, entry[1].unsignedIntValue);
+        }
+        if (maxWidth * maxHeight * scale * scale > 8192 * 4320) {
+            failure(error, @"Слишком большой буфер виртуального дисплея.");
+            return nil;
+        }
+        desc.maxPixelsWide = maxWidth * scale;
+        desc.maxPixelsHigh = maxHeight * scale;
+        double mmPerPoint = diagonal == 0 ? 25.4 / 110 : (diagonal * 25.4 / hypot(width, height));
+        desc.sizeInMillimeters = CGSizeMake(width * mmPerPoint, height * mmPerPoint);
         desc.redPrimary = hdr ? CGPointMake(0.68, 0.32) : CGPointMake(0.64, 0.33);
         desc.greenPrimary = hdr ? CGPointMake(0.265, 0.69) : CGPointMake(0.30, 0.60);
         desc.bluePrimary = CGPointMake(0.15, 0.06);
@@ -125,7 +147,20 @@ static void failure(NSError **error, NSString *message) {
             return nil;
         }
         settings.hiDPI = retina ? 1 : 0;
-        settings.modes = @[mode];
+        NSMutableArray *modes = [NSMutableArray arrayWithObject:mode];
+        for (NSArray<NSNumber *> *entry in additionalModes) {
+            id<LDMode> blank = (id<LDMode>)[NSClassFromString(@"CGVirtualDisplayMode") alloc];
+            id<LDMode> extra = hdr ? [blank initWithWidth:entry[0].unsignedIntValue height:entry[1].unsignedIntValue
+                                              refreshRate:entry[2].doubleValue transferFunction:kIODynamicRangeHDR10]
+                                   : [blank initWithWidth:entry[0].unsignedIntValue height:entry[1].unsignedIntValue
+                                              refreshRate:entry[2].doubleValue];
+            if (!extra) {
+                failure(error, @"macOS не приняла дополнительный режим.");
+                return nil;
+            }
+            [modes addObject:extra];
+        }
+        settings.modes = modes;
         _registration = [(id<LDPanel>)[NSClassFromString(@"CGVirtualDisplay") alloc] initWithDescriptor:desc];
         if (!_registration || ![_registration applySettings:settings] || !_registration.displayID) {
             failure(error, @"macOS отклонила режим. Уменьшите разрешение или частоту.");

@@ -74,7 +74,8 @@ public struct AudioMixerView: View {
                     }
                 }
                 Divider()
-                settings.disabled(controller.starting || !controller.available)
+                settings.disabled(controller.starting)
+                ProcessorView(controller: controller).disabled(controller.starting)
                 Text(
                     "При большом усилении эквалайзера возможны искажения. В этом случае уменьшите громкость. Звук обрабатывается в памяти Mac без записи в файл."
                 )
@@ -121,6 +122,7 @@ public struct AudioMixerView: View {
                 Button("Сбросить") {
                     controller.settings.tone()
                     controller.settings.balance = 0
+                    controller.settings.processing = StudioSound()
                 }
                 .help("Сбросить баланс и эквалайзер без изменения громкости")
             }

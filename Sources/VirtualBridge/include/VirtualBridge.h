@@ -16,6 +16,8 @@ NS_ASSUME_NONNULL_BEGIN
                                retina:(BOOL)retina
                                   hdr:(BOOL)hdr
                                serial:(uint32_t)serial
+                      additionalModes:(NSArray<NSArray<NSNumber *> *> *)additionalModes
+                             diagonal:(double)diagonal
                                 error:(NSError **)error;
 @end
 NS_ASSUME_NONNULL_END

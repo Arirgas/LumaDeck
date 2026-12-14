@@ -86,6 +86,9 @@ struct ProfilesView: View {
                 "Если дисплей не передаёт яркость в нитах, используются проценты. Масштаб подбирается по размеру экрана в миллиметрах."
             )
             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Toggle("Синхронизировать разрешение в точках", isOn: deck.flag(\.matchResolution))
+            Toggle("Совпадение частоты при наличии режима", isOn: deck.flag(\.matchRate))
+            MatchNow()
             ForEach(deck.available) { screen in
                 Toggle(
                     screen.name,
@@ -136,8 +139,10 @@ struct PreferencesView: View {
             Toggle("Показывать изменения в строке меню", isOn: deck.flag(\.menuFeedback)).toggleStyle(.switch)
             Toggle("Глобальные сочетания клавиш", isOn: $deck.preferences.shortcuts).toggleStyle(.switch)
                 .onChange(of: deck.preferences.shortcuts) { _, _ in deck.registerKeys() }
+            MediaKeySettings()
             KeyEditor()
         }
+        PlaybackView()
         Surface {
             Toggle("Температура по расписанию", isOn: $deck.preferences.autoLight).font(.headline).toggleStyle(.switch)
             Text("На всех активных экранах. Ручные изменения действуют до следующего перехода.")
@@ -154,7 +159,7 @@ struct PreferencesView: View {
             HStack {
                 Brand()
                 Spacer()
-                Text("0.2.0  ·  MIT").foregroundStyle(.secondary)
+                Text("0.3.0  ·  MIT").foregroundStyle(.secondary)
             }
             Text(
                 "LumaDeck работает локально. Для трансляции требуется доступ к записи экрана. Виртуальные дисплеи, усиление XDR, DDC и часть режимов зависят от оборудования и версии macOS."

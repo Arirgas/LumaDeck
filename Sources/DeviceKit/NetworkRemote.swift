@@ -25,7 +25,7 @@ enum RemoteProtocol: String, Identifiable, CaseIterable {
                 "Включите управление с мобильных устройств и подтвердите сопряжение на телевизоре. Требуется поддержка SSAP."
         case .musicCast:
             return
-                "Основная зона ресивера с Yamaha Extended Control. Воспроизведение относится к сетевому или USB-источнику."
+                "Ресивер Yamaha Extended Control. Сначала запросите зоны и доступные команды. Сетевой и USB-плеер общие для всех зон."
         case .philips:
             return
                 "Для старых телевизоров с открытым JointSpace v1. Для Android TV и защищённого JointSpace v6 используйте Home Assistant."
@@ -125,7 +125,9 @@ struct RemoteAddress {
         return result
     }
 
-    func http(_ button: RemoteButton, source: String? = nil, muted: Bool? = nil) throws -> URLRequest {
+    func http(_ button: RemoteButton, source: String? = nil, muted: Bool? = nil, zone: YamahaID = .main) throws
+        -> URLRequest
+    {
         let unsupported = DeviceIssue("Команда не поддерживается выбранным протоколом.")
         switch kind {
         case .roku:
@@ -149,16 +151,17 @@ struct RemoteAddress {
             guard let key = names[button] else { throw unsupported }
             return try request("/1/input/key", json: ["key": key])
         case .musicCast:
-            let base = "/YamahaExtendedControl/v1/"
+            let base = YamahaReceiver.base
+            let route = zone.rawValue + "/"
             let command: (String, String, String)
             switch button {
-            case .check: return try request(base + "main/getStatus")
-            case .louder, .quieter: command = ("main/setVolume", "volume", button == .louder ? "up" : "down")
-            case .standby, .wake: command = ("main/setPower", "power", button == .wake ? "on" : "standby")
-            case .hdmi1, .hdmi2, .hdmi3, .hdmi4: command = ("main/setInput", "input", button.rawValue)
+            case .check: return try request(base + route + "getStatus")
+            case .louder, .quieter: command = (route + "setVolume", "volume", button == .louder ? "up" : "down")
+            case .standby, .wake: command = (route + "setPower", "power", button == .wake ? "on" : "standby")
+            case .hdmi1, .hdmi2, .hdmi3, .hdmi4: command = (route + "setInput", "input", button.rawValue)
             case .mute:
                 guard let muted else { throw unsupported }
-                command = ("main/setMute", "enable", muted ? "true" : "false")
+                command = (route + "setMute", "enable", muted ? "true" : "false")
             case .play, .pause: command = ("netusb/setPlayback", "playback", button.rawValue)
             default: throw unsupported
             }
@@ -256,7 +259,7 @@ final class NetworkRemote: NSObject, URLSessionTaskDelegate, @unchecked Sendable
         }
     }
 
-    private static func fetch(_ request: URLRequest, _ session: URLSession) async throws -> Data {
+    static func fetch(_ request: URLRequest, _ session: URLSession) async throws -> Data {
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse, http.url == request.url else {
             throw DeviceIssue("Неожиданный ответ устройства.")

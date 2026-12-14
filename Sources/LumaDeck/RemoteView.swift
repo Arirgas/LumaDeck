@@ -6,15 +6,27 @@ struct RemoteView: View {
     @EnvironmentObject var deck: Deck
     let displayID: UInt32
     let screenName: String
+    var floating = false
     @State private var network = false
     var body: some View {
-        if let screen = deck.current, !screen.builtin, let mode = screen.current, screen.mirroredBy == 0 {
+        if let screen = deck.available.first(where: { $0.id == displayID }), !screen.builtin, let mode = screen.current,
+            screen.mirroredBy == 0
+        {
             Surface {
                 HStack {
                     Label(screenName, systemImage: "tv").font(.headline)
                     Spacer()
                     Text(mode.size.detail).foregroundStyle(.secondary)
-                    Button("Звук") { deck.page = .sound }.glassAction().tint(nil)
+                    if !floating {
+                        Button {
+                            deck.showRemote(screen)
+                        } label: {
+                            Label("Открепить", systemImage: "macwindow.on.rectangle")
+                        }.glassAction().help("Открепить пульт поверх окон")
+                    }
+                    Button("Звук") {
+                        deck.selected = screen.id; deck.open(.sound)
+                    }.glassAction().tint(nil)
                 }
                 Text("Буфер изображения  \(mode.size.pixels)  ·  \(mode.frequency)").monospacedDigit()
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 70))]) {
@@ -23,7 +35,9 @@ struct RemoteView: View {
                             deck.useMode(item, screen: screen)
                         } label: {
                             HStack(spacing: 2) {
-                                if mode == item { Image(systemName: "checkmark").font(.caption.bold()) }
+                                if mode == item {
+                                    Image(systemName: "checkmark").font(.caption.bold()).foregroundStyle(Color.lagoon)
+                                }
                                 Text(item.frequency).lineLimit(1).minimumScaleFactor(0.8)
                             }.frame(maxWidth: .infinity)
                         }.glassAction(prominent: mode == item).tint(mode == item ? Color.lagoon : nil)
@@ -35,7 +49,9 @@ struct RemoteView: View {
                             .toggleStyle(.switch)
                     }
                     Spacer()
-                    Button("Все режимы") { deck.page = .modes }.buttonStyle(.link)
+                    Button("Все режимы") {
+                        deck.selected = screen.id; deck.open(.modes)
+                    }.buttonStyle(.link)
                 }
             }
         }
@@ -60,7 +76,10 @@ private struct CECPad: View {
     @State private var receiver = false
     @State private var status = ""
     @State private var pending: RemoteButton?
-    private var external: Bool { deck.current?.builtin == false && !deck.studio.virtualDisplayIDs.contains(displayID) }
+    private var external: Bool {
+        deck.screens.first(where: { $0.id == displayID })?.builtin == false
+            && !deck.studio.virtualDisplayIDs.contains(displayID)
+    }
     var body: some View {
         Surface {
             HStack {
@@ -82,7 +101,7 @@ private struct CECPad: View {
             if !ready {
                 HStack {
                     Button("Настроить сетевой пульт") { network = true }.glassAction(prominent: true)
-                    Button("Программный звук") { deck.page = .sound }.glassAction().tint(nil)
+                    Button("Программный звук") { deck.open(.sound) }.glassAction().tint(nil)
                     Spacer()
                     Link("Поддержка CEC", destination: URL(string: "https://support.apple.com/en-gb/108928")!)
                 }
@@ -132,7 +151,7 @@ private struct CECPad: View {
     }
     private func run(_ button: RemoteButton?) { Task { await transmit(button) } }
     private func transmit(_ button: RemoteButton?) async {
-        guard !busy, deck.current?.id == displayID, deck.current?.isCurrent == true else { return }
+        guard !busy, deck.screens.first(where: { $0.id == displayID })?.isCurrent == true else { return }
         busy = true
         defer { busy = false }
         do {
@@ -183,5 +202,34 @@ struct LinkDetails: View {
             guard open else { return }
             do { report = try await CEC.link(displayID) } catch { self.error = error.localizedDescription }
         }
+    }
+}
+
+struct PinnedRemote: View {
+    @EnvironmentObject var deck: Deck
+    let displayID: UInt32
+    let key: String
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if let s = deck.available.first(where: { $0.key == key && $0.id == displayID }) {
+                    HStack {
+                        Image(systemName: "sun.min.fill")
+                        Slider(
+                            value: Binding(
+                                get: { deck.light.brightness(displayID) }, set: { deck.adjust($0, \.brightness, s) }),
+                            in: 0.01...1
+                        ).accessibilityLabel("Яркость")
+                        Text("\(Int((deck.light.brightness(displayID)*100).rounded())) %").monospacedDigit().frame(
+                            width: 48)
+                    }.padding(14).floatingPane(radius: 18)
+                    RemoteView(displayID: displayID, screenName: s.name, floating: true)
+                } else {
+                    ContentUnavailableView(
+                        "Экран отключён", systemImage: "tv.slash",
+                        description: Text("После подключения заново откройте пульт."))
+                }
+            }.padding(14).disabled(deck.locked)
+        }.background(DeckBackground()).tint(.lagoon)
     }
 }

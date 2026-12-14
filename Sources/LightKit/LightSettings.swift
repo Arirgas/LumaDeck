@@ -12,6 +12,24 @@ public struct LightSettings: Codable, Equatable, Sendable {
     public var red = 1.0
     public var green = 1.0
     public var blue = 1.0
+    // Optional so profiles saved before channel gamma was added still decode.
+    private var channelGamma: SIMD3<Double>?
+    private var channels: SIMD3<Double> {
+        get { channelGamma ?? SIMD3(repeating: 1) }
+        set { channelGamma = newValue == SIMD3(repeating: 1) ? nil : newValue }
+    }
+    public var redGamma: Double {
+        get { channels.x }
+        set { channels.x = newValue }
+    }
+    public var greenGamma: Double {
+        get { channels.y }
+        set { channels.y = newValue }
+    }
+    public var blueGamma: Double {
+        get { channels.z }
+        set { channels.z = newValue }
+    }
     public var boost = 1.0
 
     public init() {}
@@ -30,12 +48,16 @@ public struct LightSettings: Codable, Equatable, Sendable {
         result.red = limit(red, 0.5...1.25, 1)
         result.green = limit(green, 0.5...1.25, 1)
         result.blue = limit(blue, 0.5...1.25, 1)
+        result.redGamma = limit(redGamma, 0.6...1.8, 1)
+        result.greenGamma = limit(greenGamma, 0.6...1.8, 1)
+        result.blueGamma = limit(blueGamma, 0.6...1.8, 1)
         result.boost = limit(boost, 1...2, 1)
         return result
     }
 
     var hasColor: Bool {
         temperature != 6500 || tint != 0 || gamma != 1 || contrast != 1 || red != 1 || green != 1 || blue != 1
+            || channelGamma != nil
     }
 
     func clearingColor() -> Self {
@@ -104,10 +126,10 @@ struct RGBTransferTable: Equatable {
         // multiplier. Keep standard SDR tables in [0, 1] even with positive RGB gains.
         let edr = pow(gain, 1 / 2.2)
         let count = gain > 1 ? min(256, red.count) : red.count
-        func transfer(_ original: [Float], channel: Double) -> [Float] {
+        func transfer(_ original: [Float], channel: Double, gamma: Double) -> [Float] {
             (0..<count).map { index in
                 let t = Double(index) / Double(count - 1)
-                let value = pow(t, 1 / s.gamma)
+                let value = pow(t, 1 / (s.gamma * gamma))
                 let centered = (value - 0.5) * s.contrast + 0.5
                 let address = min(1, max(0, centered)) * Double(original.count - 1)
                 let lower = Int(address)
@@ -118,9 +140,9 @@ struct RGBTransferTable: Equatable {
             }
         }
         return Self(
-            red: transfer(red, channel: white.x),
-            green: transfer(green, channel: white.y),
-            blue: transfer(blue, channel: white.z)
+            red: transfer(red, channel: white.x, gamma: s.redGamma),
+            green: transfer(green, channel: white.y, gamma: s.greenGamma),
+            blue: transfer(blue, channel: white.z, gamma: s.blueGamma)
         )
     }
 }

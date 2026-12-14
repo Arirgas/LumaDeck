@@ -22,6 +22,7 @@ private struct MonitorPanel: View {
     @State private var error: String?
     @State private var notice: String?
     @State private var proposedInput: UInt16?
+    @State private var proposedPower: UInt16?
     @State private var file: EDID?
     @State private var fileError: String?
     @State private var revision = 0
@@ -76,8 +77,20 @@ private struct MonitorPanel: View {
             while !Task.isCancelled && pollSeconds > 0 {
                 do { try await Task.sleep(nanoseconds: UInt64(pollSeconds) * 1_000_000_000) } catch { return }
                 guard !Task.isCancelled else { return }
-                if !busy && !editing && proposedInput == nil { await refresh() }
+                if !busy && !editing && proposedInput == nil && proposedPower == nil { await refresh() }
             }
+        }
+        .alert(
+            "Изменить питание монитора?",
+            isPresented: Binding(
+                get: { proposedPower != nil }, set: { if !$0 { proposedPower = nil } }), presenting: proposedPower
+        ) { state in
+            Button("Установить «\(VCP.powerName(state))»", role: .destructive) { change(.power, value: state) }
+            Button("Отмена", role: .cancel) {}
+        } message: { _ in
+            Text(
+                "Изображение и управление по DDC могут пропасть. Для включения может потребоваться физическая кнопка или пульт телевизора."
+            )
         }
         .alert(
             "Переключить видеовход?",
@@ -209,8 +222,24 @@ private struct MonitorPanel: View {
                         Toggle("Коррекция по шести цветам", isOn: $sixAxis)
                             .onChange(of: sixAxis) { _, _ in refreshGeneration += 1 }
                     }
-                    let extra = selectedCodes.dropFirst(VCP.basic.count).filter { current.readings[$0] != nil }
-                    if extra.isEmpty && !busy {
+                    if let power = current.readings[.power] {
+                        LabeledContent("Питание монитора") {
+                            if current.powerStates.isEmpty {
+                                Text(VCP.powerName(power.current) + " · только чтение").foregroundStyle(.secondary)
+                            } else {
+                                Menu(VCP.powerName(power.current)) {
+                                    ForEach(current.powerStates, id: \.self) { state in
+                                        Button(VCP.powerName(state)) { proposedPower = state }.disabled(
+                                            state == power.current)
+                                    }
+                                }.fixedSize()
+                            }
+                        }
+                    }
+                    let extra = selectedCodes.dropFirst(VCP.basic.count).filter {
+                        $0.continuous && current.readings[$0] != nil
+                    }
+                    if extra.isEmpty && current.readings[.power] == nil && !busy {
                         Text("Монитор не подтвердил дополнительные команды.").foregroundStyle(.secondary)
                     }
                     ForEach(extra, id: \.self) { code in
@@ -283,7 +312,10 @@ private struct MonitorPanel: View {
             do {
                 let actual = try await MonitorControl.set(code, value: value, for: id, edid: edid)
                 snapshot?.readings[code] = actual
-                if actual == nil { notice = "Команда отправлена. Для проверки входа обновите показания." }
+                if actual == nil {
+                    pollSeconds = 0
+                    notice = "Команда отправлена. Результат не подтверждён, так как связь с монитором могла прерваться."
+                }
             } catch {
                 self.error = error.localizedDescription
                 snapshot?.readings.removeValue(forKey: code)

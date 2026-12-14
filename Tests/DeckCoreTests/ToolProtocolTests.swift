@@ -47,3 +47,16 @@ final class ToolProtocolTests: XCTestCase {
             )["error"])
     }
 }
+
+extension ToolProtocolTests {
+    func testSignalReportIsReadOnly() throws {
+        let msg =
+            #"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"display_query","arguments":{"operation":"signal","target":"3"}}}"#
+        let ok = try call(msg) { args in
+            XCTAssertEqual(args, ["signal", "3"]); return "{}"
+        }
+        XCTAssertNil(ok["error"])
+        let denied = try call(msg.replacingOccurrences(of: "display_query", with: "display_change"))
+        XCTAssertNotNil(denied["error"])
+    }
+}

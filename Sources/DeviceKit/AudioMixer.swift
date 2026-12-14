@@ -10,6 +10,7 @@ struct MixerSettings: Equatable {
     var bass = 0.0
     var mid = 0.0
     var treble = 0.0
+    var processing = StudioSound()
 
     var controls: LDAudioControls {
         LDAudioControls(
@@ -49,7 +50,7 @@ private final class MixerEngine: @unchecked Sendable {
     }
 
     func apply(_ value: MixerSettings) {
-        if let storage { LDAudioAdjust(storage, value.controls) }
+        if let storage { LDAudioAdjust(storage, value.controls); value.processing.apply(storage, volume: value.volume) }
     }
 
     func health() -> OSStatus {
@@ -164,6 +165,7 @@ public final class AudioMixer: ObservableObject {
             notice = "Не удалось подготовить обработку звука."
             return
         }
+        candidate.apply(settings)
         engine = candidate
         starting = true
         let token = UUID()

@@ -2,7 +2,7 @@ import CoreImage
 
 /// Fractional trims are measured in the user's top-left coordinate system.
 /// Return a pixel-aligned rectangle in Core Image's bottom-left coordinates.
-struct FrameMargins: Equatable {
+struct FrameMargins: Equatable, Codable {
     var top = 0.0
     var bottom = 0.0
     var left = 0.0
@@ -34,7 +34,7 @@ struct FrameMargins: Equatable {
     }
 }
 
-enum FrameGrid: Int, CaseIterable {
+enum FrameGrid: Int, CaseIterable, Codable {
     case none = 0, thirds = 3, fifths = 5, tenths = 10
 
     var title: String { self == .none ? "Нет" : "\(rawValue) × \(rawValue)" }

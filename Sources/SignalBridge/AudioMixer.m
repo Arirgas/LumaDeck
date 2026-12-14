@@ -14,7 +14,28 @@
 _Static_assert(ATOMIC_LLONG_LOCK_FREE == 2 && ATOMIC_INT_LOCK_FREE == 2,
                "The audio path requires lock-free 32- and 64-bit atomics.");
 typedef struct { float low, highCut; } LDChannel;
+// Fixed memory. The producer owns 'writing', the IOProc owns 'reading', the
+// remaining slot is transferred by one acquire-release exchange. No allocation,
+// locking, ARC, recalculation of filter coefficients or calls into HAL in mix().
+typedef struct { double a1,a2,b0,b1,b2; } Biquad;
+typedef struct { double z1,z2; } LDFilterMemory;
+typedef struct {
+    Biquad eq[13];
+    float volume[2], width, envelopeAttack, envelopeRelease, gate, threshold, exponent;
+    bool swap,clip,enabled;
+} Profile;
+typedef struct {
+    Profile preset[3];
+    int writing,reading;
+    _Atomic(unsigned int) middle;
+    LDFilterMemory delay[2][13];
+    float envelope,gateGain,smoothed[2],slew;
+    bool initialized;
+} Processor;
+
+
 struct LDAudioEngine {
+    Processor processing;
     _Atomic(unsigned long long) targets;
     _Atomic(unsigned int) badBuffers;
     _Atomic(unsigned int) cancelled;
@@ -32,6 +53,116 @@ struct LDAudioEngine {
 
 static inline float bounded(float value, float minimum, float maximum) {
     return isfinite(value) ? fminf(maximum, fmaxf(minimum, value)) : 0;
+}
+
+static Biquad makeFilter(double sampleRate,double hz,double gain,int type) {
+    if (hz <= 0 || hz >= 0.49*sampleRate || (!type && fabs(gain)<0.001)) return (Biquad){0};
+    double w=2*M_PI*hz/sampleRate, c=cos(w), a=sin(w)/(type ? sqrt(2.0) : 2.8);
+    double A=pow(10,gain/40.0),d=1+a/A;
+    if (type) {
+        double g=(1.0+type*c)/2.0;
+        return (Biquad){ -2*c/d,(1-a)/d,g/d,-type*2*g/d,g/d };
+    }
+    return (Biquad){-2*c/d,(1-a/A)/d,(1+a*A)/d,-2*c/d,(1-a*A)/d};
+}
+static inline float runFilter(Biquad f,LDFilterMemory *state,float x) {
+    if (!f.b0) return x;
+    double y=f.b0*x+state->z1;
+    state->z1=f.b1*x-f.a1*y+state->z2;
+    state->z2=f.b2*x-f.a2*y;
+    if (fabs(state->z1)<1e-22) state->z1=0;
+    if (fabs(state->z2)<1e-22) state->z2=0;
+    return bounded((float)y,-64,64);
+}
+static inline float timeStep(double rate, float ms) {
+    return 1.0f-expf(-1000.0f/(rate*ms));
+}
+static void setupProcessor(Processor *p,double rate) {
+    p->writing=2;
+    p->reading=0;
+    atomic_init(&p->middle,1);
+    p->gateGain=1;
+    p->slew=timeStep(rate,4);
+    p->smoothed[0]=p->smoothed[1]=1;
+}
+void LDAudioTune(LDAudioEngine *engine, LDProcessing settings, const float *bands, uint32_t count) {
+    if (!engine || !bands || count!=10) return;
+    Processor *p=&engine->processing;
+    Profile m={0};
+    const double frequencies[]={31.25,62.5,125,250,500,1000,2000,4000,8000,16000};
+    float loud=bounded(settings.loudness,0,1);
+    for(int i=0;i<10;i++) {
+        float gain=bounded(bands[i],-12,12) + (i<3? 5*loud: i>=8 ? 2*loud:0);
+        m.eq[i]=makeFilter(engine->rate,frequencies[i],gain,0);
+    }
+    m.eq[10]=makeFilter(engine->rate,bounded(settings.highPass,0,2000),0,1);
+    m.eq[11]=makeFilter(engine->rate,bounded(settings.lowPass,0,20000),0,-1);
+    m.eq[12]=makeFilter(engine->rate,90,bounded(settings.bass,0,9),0);
+    const float gain=bounded(settings.gainDB,-24,12);
+    m.volume[0]=(settings.invertLeft ? -1:1)*powf(10,(gain+bounded(settings.leftDB,-24,6))/20);
+    m.volume[1]=(settings.invertRight ? -1:1)*powf(10,(gain+bounded(settings.rightDB,-24,6))/20);
+    m.width=bounded(settings.width,0,2);
+    m.swap=settings.swap;
+    m.clip=settings.softClip;
+    m.envelopeAttack=timeStep(engine->rate,bounded(settings.attackMS,1,200));
+    m.envelopeRelease=timeStep(engine->rate,bounded(settings.releaseMS,10,2000));
+    m.threshold=powf(10,bounded(settings.thresholdDB,-60,0)/20);
+    m.exponent=settings.ratio>1 ? 1/bounded(settings.ratio,1,20)-1:0;
+    m.gate=settings.gateDB < 0 ? powf(10,bounded(settings.gateDB,-90,-10)/20):0;
+    m.enabled=true;
+    p->preset[p->writing]=m;
+    unsigned previous=atomic_exchange_explicit(&p->middle, (unsigned)p->writing | 4u,memory_order_acq_rel);
+    p->writing=previous&3;
+}
+static inline void beginBlock(Processor *p) {
+    if (!(atomic_load_explicit(&p->middle,memory_order_acquire)&4u)) return;
+    int previous=p->reading;
+    Profile before=p->preset[previous];
+    p->reading=atomic_exchange_explicit(&p->middle,previous,memory_order_acq_rel)&3;
+    Profile *current=&p->preset[p->reading];
+    for(int i=0;i<13;i++) {
+        if (memcmp(&before.eq[i],&current->eq[i],sizeof(Biquad))) {
+            p->delay[0][i]=(LDFilterMemory){0};
+            p->delay[1][i]=(LDFilterMemory){0};
+        }
+    }
+    if (!p->initialized) {
+        p->initialized=true;
+        p->smoothed[0]=current->volume[0];
+        p->smoothed[1]=current->volume[1];
+        p->gateGain=current->gate>0 ? 0:1;
+    }
+}
+static inline void processStereo(Processor *p,float *left,float *right) {
+    Profile *m=&p->preset[p->reading];
+    if(!m->enabled)return;
+    float signal[2]={*left,*right};
+    if(m->width!=1 || m->swap){
+        float center=(*left + *right)*0.5f;
+        float side=(*left - *right)*0.5f*m->width*(m->swap?-1:1);
+        signal[0]=center+side;
+        signal[1]=center-side;
+    }
+    for (int ch=0;ch<2;ch++) {
+        for(int i=0;i<13;i++) signal[ch]=runFilter(m->eq[i],&p->delay[ch][i],signal[ch]);
+        p->smoothed[ch]+=p->slew*(m->volume[ch]-p->smoothed[ch]);
+        signal[ch]*=p->smoothed[ch];
+    }
+    float detector=fmaxf(fabsf(signal[0]),fabsf(signal[1]));
+    float tau=(detector>p->envelope) ? m->envelopeAttack:m->envelopeRelease;
+    p->envelope+=(detector-p->envelope)*tau;
+    if(p->envelope<1e-20f)p->envelope=0;
+    float multiplier=(m->exponent && p->envelope>m->threshold) ? powf(p->envelope/m->threshold,m->exponent):1;
+    float open=p->envelope>=m->gate ? 1:0;
+    p->gateGain+=(open-p->gateGain)*(open>p->gateGain ? p->slew:m->envelopeRelease);
+    if(p->gateGain<1e-10f)p->gateGain=0;
+    multiplier*=p->gateGain;
+    for(int ch=0;ch<2;ch++){
+        float x=signal[ch]*multiplier;
+        if(m->clip && fabsf(x)>.75f) x=copysignf(.75f+.25f*tanhf(4*(fabsf(x)-.75f)),x);
+        signal[ch]=x;
+    }
+    *left=signal[0]; *right=signal[1];
 }
 
 static uint64_t packGains(LDAudioControls controls) {
@@ -59,6 +190,7 @@ LDAudioEngine *LDAudioCreate(double sampleRate, LDAudioControls controls) {
     LDAudioEngine *engine = calloc(1, sizeof(*engine));
     if (!engine) return NULL;
     engine->rate = sampleRate;
+    setupProcessor(&engine->processing,sampleRate);
     engine->right = 1;
     engine->lowCoefficient = (float)(1 - exp(-2 * M_PI * 220 / sampleRate));
     engine->highCoefficient = (float)(1 - exp(-2 * M_PI * 3200 / sampleRate));
@@ -107,7 +239,7 @@ static inline float equalize(LDAudioEngine *engine, unsigned side, float sample)
     if (fabsf(history->highCut) < 1e-20f) history->highCut = 0;
     float *g = engine->smoothed;
     float mixed = g[4] * x + (g[2] - g[3]) * history->low + (g[3] - g[4]) * history->highCut;
-    return bounded(g[side] * mixed, -1, 1);
+    return bounded(mixed, -32, 32);
 }
 
 bool LDAudioRender(LDAudioEngine *engine, const AudioBufferList *input, AudioBufferList *output) {
@@ -124,6 +256,7 @@ bool LDAudioRender(LDAudioEngine *engine, const AudioBufferList *input, AudioBuf
         inL.frames != inR.frames || outL.frames != outR.frames) return false;
     UInt32 frames = inL.frames < outL.frames ? inL.frames : outL.frames;
     float target[5], peak = 0;
+    beginBlock(&engine->processing);
     unpackGains(atomic_load_explicit(&engine->targets, memory_order_relaxed), target);
     for (UInt32 frame = 0; frame < frames; ++frame) {
         for (unsigned i = 0; i < 5; ++i) {
@@ -132,6 +265,12 @@ bool LDAudioRender(LDAudioEngine *engine, const AudioBufferList *input, AudioBuf
         }
         float left = equalize(engine, 0, inL.data[frame * inL.stride]);
         float right = equalize(engine, 1, inR.data[frame * inR.stride]);
+        processStereo(&engine->processing,&left,&right);
+        // The channel matrix, gate and compressor act on programme audio.
+        // Master volume and final balance must remain predictable even for
+        // mono, channel swap, high compressor ratios or elevated input gain.
+        left = bounded(left * engine->smoothed[0], -1, 1);
+        right = bounded(right * engine->smoothed[1], -1, 1);
         outL.data[frame * outL.stride] = left;
         outR.data[frame * outR.stride] = right;
         peak = fmaxf(peak, fmaxf(fabsf(left), fabsf(right)));

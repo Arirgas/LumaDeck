@@ -55,6 +55,7 @@ LUMA="/Applications/LumaDeck.app/Contents/MacOS/LumaDeck"
 "$LUMA" ctl profiles
 "$LUMA" ctl virtuals
 "$LUMA" ctl state 1
+"$LUMA" ctl signal 1
 ```
 
 После `ctl` допустимы следующие команды изменения.
@@ -74,8 +75,15 @@ LUMA="/Applications/LumaDeck.app/Contents/MacOS/LumaDeck"
 
 В «Автоматизации» нажмите «Скопировать настройки MCP». Вставьте конфигурацию в клиент, поддерживающий локальные процессы. Исполняемый файл запускается с единственным аргументом `mcp`. Реализован [MCP 2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) через stdio. Сервер принимает по одной строке JSON-RPC и не запускает команды оболочки.
 
-- `display_query` принимает operation со значением displays, modes, status, profiles, state или virtuals. Для modes и state нужен строковый target с ID дисплея.
+- `display_query` принимает operation со значением displays, modes, signal, status, profiles, state или virtuals. Для modes, signal и state нужен строковый target с ID дисплея.
 - `display_change` принимает operation с именем действия из таблицы, target с ID или UUID и строковый value, если он предусмотрен. Питание телевизора, аппаратные команды DDC, подмена EDID и ввод произвольного кода недоступны.
 - Без запущенного приложения можно запросить только displays и modes. Для изменения нужен активный сеанс с разрешением на запись.
 
 Ссылки `lumadeck://overview`, `lumadeck://light`, `lumadeck://modes`, `lumadeck://layout`, `lumadeck://monitor`, `lumadeck://remote`, `lumadeck://sound`, `lumadeck://studio`, `lumadeck://profiles`, `lumadeck://overrides`, `lumadeck://automation` и `lumadeck://settings` открывают страницы. Ссылка `lumadeck://console?command=state%201` заполняет поле консоли. Чтобы выполнить предложенную команду, проверьте её и нажмите Return.
+
+
+## Диагностика сигнала
+
+Команда `LumaDeck signal ID` выводит JSON с фактической развёрткой и сведениями драйвера. При доступности поля current в нём указаны кодирование, битность, диапазон и передаточная функция. Список options содержит сочетания, найденные для действующего режима. Фактическое переключение нужно подтверждать в окне приложения.
+
+В запущенном приложении тот же запрос доступен через `ctl signal ID`, локальный HTTP и MCP. Для гаммы отдельных каналов используйте действия redGamma, greenGamma, blueGamma с целевым ID и значением от 60 до 180. Нейтральное значение — 100.

@@ -5,10 +5,11 @@ import Foundation
 public enum ToolProtocol {
     private static let supportedVersions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
     private static let actions = [
-        "light", "dim", "temperature", "gamma", "contrast", "tint", "red", "green", "blue", "boost", "nits", "ambient",
+        "light", "dim", "temperature", "gamma", "redGamma", "greenGamma", "blueGamma", "contrast", "tint", "red",
+        "green", "blue", "boost", "nits", "ambient",
         "night", "tone", "hdr", "mode", "preset", "reset", "profile", "virtual",
     ]
-    private static let queries = ["displays", "modes", "status", "profiles", "state", "virtuals"]
+    private static let queries = ["displays", "modes", "signal", "status", "profiles", "state", "virtuals"]
     typealias Object = [String: Any]
 
     private static func tool(_ name: String, _ description: String, _ operations: [String], writes: Bool) -> Object {
@@ -69,7 +70,7 @@ public enum ToolProtocol {
                 "result",
                 [
                     "protocolVersion": version, "capabilities": ["tools": ["listChanged": false]],
-                    "serverInfo": ["name": "LumaDeck", "version": "0.2.0"],
+                    "serverInfo": ["name": "LumaDeck", "version": "0.3.0"],
                 ])
         case "ping": return encode("result", [:])
         case "tools/list": return encode("result", ["tools": tools])

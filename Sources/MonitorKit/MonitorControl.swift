@@ -7,6 +7,7 @@ struct MonitorSnapshot {
     var edid: EDID
     var readings: [VCP: Reading] = [:]
     var inputs: [UInt16] = []
+    var powerStates: [UInt16] = []
 }
 
 /// Serializes blocking DDC work away from Swift's cooperative thread pool.
@@ -29,7 +30,7 @@ public enum MonitorControl {
     }
 
     /// The only write path first obtains a valid Get VCP response on this
-    /// channel. An input switch can disconnect the Mac, so it remains unconfirmed.
+    /// channel. An input or power switch can disconnect the Mac, so it remains unconfirmed.
     public static func setVCP(_ name: String, value: UInt16, for displayID: CGDirectDisplayID) async throws -> String {
         let code = try VCP.resolve(name)
         return try await withDisplay(displayID) { channel in
@@ -76,7 +77,13 @@ public enum MonitorControl {
                     snapshot.readings[code] = try? channel.read(code)
                 }
                 if snapshot.readings[.input] != nil, !cancelled.withLock({ $0 }) {
-                    snapshot.inputs = (try? channel.inputs()) ?? []
+                    snapshot.inputs = (try? channel.options(.input)) ?? []
+                }
+                if let power = snapshot.readings[.power], !cancelled.withLock({ $0 }) {
+                    let states = (try? channel.options(.power)) ?? []
+                    snapshot.powerStates = states.filter {
+                        (try? VCP.power.validatedTarget($0, current: power, inputs: states)) != nil
+                    }
                 }
                 return snapshot
             }
@@ -158,12 +165,12 @@ private struct Channel {
     }
 
     func apply(_ code: VCP, value: (Reading) throws -> UInt16) throws -> Reading? {
-        try code.update(read: { try read(code) }, value: value, inputs: inputs) { target in
+        try code.update(read: { try read(code) }, value: value, inputs: { try options(code) }) { target in
             _ = try exchange(DDC.write(code, target), capacity: 0)
         }
     }
 
-    func inputs() throws -> [UInt16] {
+    func options(_ code: VCP) throws -> [UInt16] {
         // Cap both bytes and fragment count for malformed or unresponsive sinks.
         var data: [UInt8] = []
         for _ in 0..<32 {
@@ -172,7 +179,7 @@ private struct Channel {
             let response = try exchange(command, capacity: 38)
             let fragment = try DDC.capabilityFragment(response, offset: offset)
             data += fragment
-            let inputs = DDC.inputCodes(in: String(decoding: data, as: UTF8.self))
+            let inputs = DDC.options(for: code, in: String(decoding: data, as: UTF8.self))
             if !inputs.isEmpty || fragment.isEmpty || fragment.contains(0) { return inputs }
         }
         return []

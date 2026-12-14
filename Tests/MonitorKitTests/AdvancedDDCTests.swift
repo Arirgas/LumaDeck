@@ -23,9 +23,24 @@ final class AdvancedDDCTests: XCTestCase {
             XCTAssertEqual(try VCP.resolve(code.hex), code)
             XCTAssertFalse(code.label.isEmpty)
         }
-        for name in ["", "0x04", "0xD6", "0xdf", "0x0", "0x110", "87", "reset", "power", "0x12;"] {
+        for name in ["", "0x04", "0xdf", "0x0", "0x110", "87", "reset", "0x12;"] {
             XCTAssertThrowsError(try VCP.resolve(name)) { XCTAssertEqual($0 as? DDCError, .unknownFeature) }
         }
+    }
+
+    func testPowerOnlyUsesAdvertisedStatesAndRejectsWriteOnlyOff() throws {
+        let options = DDC.options(for: .power, in: "(vcp(60(11 12) D6(01 03 04 05)))")
+        XCTAssertEqual(options, [1, 3, 4, 5])
+        let reading = Reading(current: 1, maximum: 5)
+        for state: UInt16 in [0, 2, 5, 6] {
+            XCTAssertThrowsError(try VCP.power.validatedTarget(state, current: reading, inputs: options))
+        }
+        XCTAssertThrowsError(try VCP.power.validatedTarget(4, current: reading, inputs: []))
+        var sent: UInt16?
+        let result = try VCP.power.update(
+            read: { reading }, value: { _ in 4 }, inputs: { options }, write: { sent = $0 })
+        XCTAssertEqual(sent, 4)
+        XCTAssertNil(result)
     }
 
     func testAllContinuousCommandsUseSixteenBitsAndRejectMomentaryReplies() throws {

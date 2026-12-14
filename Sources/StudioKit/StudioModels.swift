@@ -44,17 +44,28 @@ struct VirtualMode: Equatable {
     }
 }
 
+enum CaptureDetail: Int, CaseIterable, Codable {
+    case automatic = 0, compact = 1280, hd = 1920, qhd = 2560, ultra = 3840, native = 8192
+    var description: String {
+        switch self {
+        case .automatic: return "Авто"
+        case .native: return "Исходный размер (до 8K)"
+        default: return "До \(rawValue) пикс."
+        }
+    }
+}
+
 struct VideoSize: Equatable {
     let width: Int
     let height: Int
 
-    init(source: CGSize, pixelScale: CGFloat, fullScreen: Bool) throws {
+    init(source: CGSize, pixelScale: CGFloat, fullScreen: Bool, detail: CaptureDetail = .automatic) throws {
         let w = source.width * pixelScale, h = source.height * pixelScale
         guard w.isFinite, h.isFinite, w >= 1, h >= 1 else {
             throw StudioError("У источника нет доступного изображения.")
         }
-        let maxEdge: CGFloat = fullScreen ? 3840 : 1920
-        let scale = min(1, maxEdge / max(w, h))
+        let maxEdge: CGFloat = detail == .automatic ? (fullScreen ? 3840 : 1920) : CGFloat(detail.rawValue)
+        let scale = min(1, maxEdge / max(w, h), sqrt((8192 * 4320) / w / h))
         width = max(2, Int((w * scale / 2).rounded()) * 2)
         height = max(2, Int((h * scale / 2).rounded()) * 2)
     }
@@ -62,7 +73,7 @@ struct VideoSize: Equatable {
 
 /// .cube uses red-fastest RGB triplets. CIColorCubeWithColorSpace accepts
 /// the same ordering, with an additional opaque alpha channel per sample.
-struct CubeLUT: Sendable {
+struct CubeLUT: Sendable, Codable {
     let name: String
     let dimension: Int
     let data: Data

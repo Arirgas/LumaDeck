@@ -49,8 +49,8 @@ final class AdvancedStudioTests: XCTestCase {
     func testIndependentRequestsExcludeSelfMirroringAndBusyDestination() throws {
         XCTAssertThrowsError(try request(target: 11))
         XCTAssertThrowsError(try request(target: 12))
-        XCTAssertThrowsError(try request(fps: 0))
-        XCTAssertThrowsError(try request(fps: 121))
+        XCTAssertThrowsError(try request(fps: -1))
+        XCTAssertThrowsError(try request(fps: 201))
         let first = try request()
         let second = try request()
         XCTAssertNotEqual(first.id, second.id)
@@ -66,10 +66,12 @@ final class AdvancedStudioTests: XCTestCase {
     func testStreamConfigurationHasNoAudioAndPreservesHDRPreset() throws {
         // Only configuration objects. No stream, recorder, picker or display is created.
         let size = try VideoSize(source: CGSize(width: 1280, height: 720), pixelScale: 1, fullScreen: true)
+        XCTAssertEqual(try request(fps: 0).streamConfiguration(size: size).minimumFrameInterval, .zero)
         let sdr = try request(fps: 120).streamConfiguration(size: size)
         XCTAssertEqual(sdr.width, 1280)
         XCTAssertEqual(sdr.minimumFrameInterval.timescale, 120)
         XCTAssertFalse(sdr.capturesAudio)
+        XCTAssertEqual(sdr.colorSpaceName, CGColorSpace.sRGB)
         XCTAssertEqual(sdr.pixelFormat, kCVPixelFormatType_32BGRA)
         if #available(macOS 15, *) {
             let hdr = try request(hdr: true).streamConfiguration(size: size)

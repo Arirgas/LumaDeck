@@ -180,3 +180,18 @@ final class HTTPCommandTests: XCTestCase {
         return String(decoding: result, as: UTF8.self)
     }
 }
+
+extension HTTPCommandTests {
+    func testSignalAndPerChannelGammaAreSeparated() throws {
+        let signal = try HTTPCommand(line: "signal 3")
+        XCTAssertTrue(signal.readOnly)
+        XCTAssertThrowsError(try HTTPCommand(line: "signal 3 HDR10"))
+        for channel in ["redGamma", "greenGamma", "blueGamma"] {
+            XCTAssertFalse(try HTTPCommand(line: "\(channel) 3 100").readOnly)
+            XCTAssertThrowsError(try HTTPCommand(line: "\(channel) 3 NaN"))
+        }
+        for item in ["bash 3 test", "accessory 3 1", "notify 3 1", "action 3 2"] {
+            XCTAssertThrowsError(try HTTPCommand(line: item))
+        }
+    }
+}

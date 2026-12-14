@@ -36,3 +36,45 @@ public enum ModeMatching {
         }
     }
 }
+
+extension ModeMatching {
+    /// Logical resolution takes precedence over equal UI scale. A frequency
+    /// request must exist in the driver's list for that exact mode size.
+    public static func synchronized(
+        to reference: Mode, widthMM: Double, current: Mode, peerWidthMM: Double, among modes: [Mode], resolution: Bool,
+        scale: Bool, frequency: Bool
+    ) -> Mode? {
+        var size = current.size
+        if resolution {
+            guard
+                let match = modes.map(\.size).first(where: {
+                    $0.width == reference.size.width && $0.height == reference.size.height
+                        && $0.isHiDPI == current.size.isHiDPI
+                })
+            else { return nil }
+            size = match
+        } else if scale {
+            guard
+                let match = similarSize(
+                    to: reference.size, widthMM: widthMM, current: current.size, peerWidthMM: peerWidthMM,
+                    among: modes.map(\.size))
+            else { return nil }
+            size = match
+        }
+        let candidates = modes.filter { $0.size == size && (!frequency || $0.hundredths == reference.hundredths) }
+        if candidates.contains(current) { return current }
+        return Mode.best(in: candidates, for: size, preferred: current)
+    }
+}
+extension ModeMatching {
+    /// Never change an unprotected size, or silently approximate a locked rate.
+    public static func protectedMode(_ current: Mode, size: PixelSize?, rate: Int?, choices: [Mode]) -> Mode? {
+        let target = size ?? current.size
+        if let rate {
+            if current.size == target && current.hundredths == rate { return current }
+            return choices.first { $0.size == target && $0.hundredths == rate }
+        }
+        if current.size == target { return current }
+        return Mode.best(in: choices, for: target, preferred: current)
+    }
+}

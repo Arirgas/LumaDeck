@@ -280,6 +280,10 @@ struct DesktopGradeView: View {
                 } else if let identity {
                     let settings = controller.settings(id)
                     guard !settings.hasColor, settings.boost == 1 else { throw GradeError.unavailable }
+                    guard !controller.live.preparing, controller.live.members[id] == nil else {
+                        error = "Перед примеркой ICC остановите живые фильтры."
+                        return
+                    }
                     try profiles.preview(data, on: id, identity: identity)
                 } else {
                     throw GradeError.unavailable

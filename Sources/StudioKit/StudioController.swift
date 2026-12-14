@@ -29,12 +29,18 @@ public final class StudioController: NSObject, ObservableObject {
     @Published private(set) var sessions: [CaptureSession] = []
     @Published private(set) var pending: CaptureRequest?
     @Published private(set) var permissionDenied = false
+    @Published var presets = StreamStorage.read()
     @Published var previewError: String?
     @Published var targetID: CGDirectDisplayID = 0
     @Published var captureKind = CaptureKind.display
     @Published var showCursor = true
     @Published var captureHDR = false
     @Published var fps = 30
+    @Published var detail = CaptureDetail.automatic
+    public var mayStartAutomaticStreams: () -> Bool = { true }
+    var streamTrigger = StreamTrigger()
+    var streamTask: Task<Void, Never>?
+    var streamQueue: [UUID] = []
     @Published var effects = VideoEffects()
 
     // Keep ownership out of SwiftUI so removing a row disconnects it
@@ -44,6 +50,16 @@ public final class StudioController: NSObject, ObservableObject {
     private var pickerRequest: UUID?
     private var observingPicker = false
     private var nextNumber = 1
+    private var associationState = AssociationState()
+    private var recheckAssociations: Task<Void, Never>?
+    public var onAssociatedDisplays: (([VirtualConfiguration]) -> Void)? {
+        didSet {
+            if onAssociatedDisplays != nil {
+                _ = associationState.update(Set(linkTargets.map(\.key.identity)), entries: [])
+                scheduleStreams()
+            }
+        }
+    }
 
     public override init() {
         savedDisplays = VirtualCatalog.decode(UserDefaults.standard.data(forKey: VirtualCatalog.key))
@@ -51,10 +67,65 @@ public final class StudioController: NSObject, ObservableObject {
         NotificationCenter.default.addObserver(
             self, selector: #selector(screenParametersDidChange(_:)),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        let workspace = NSWorkspace.shared.notificationCenter
+        for event in [
+            NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification,
+            NSWorkspace.screensDidSleepNotification,
+        ] {
+            workspace.addObserver(self, selector: #selector(stopInteraction(_:)), name: event, object: nil)
+        }
+    }
+
+    @objc private func stopInteraction(_ note: Notification) {
+        streamTask?.cancel()
+        streamQueue.removeAll()
+        for session in sessions { session.pointer.disable() }
     }
 
     public var virtualDisplayIDs: [CGDirectDisplayID] { panels.map(\.id) }
-    public var automaticDisplays: [VirtualConfiguration] { savedDisplays.filter(\.autoConnect) }
+    public var automaticDisplays: [VirtualConfiguration] {
+        let keys = Set(linkTargets.map(\.key.identity))
+        return savedDisplays.filter { item in
+            guard let link = item.options?.link else { return item.autoConnect }
+            let present = keys.contains(link.display.identity)
+            if link.rule != .manual { return link.rule.needed(present: present) }
+            return item.autoConnect && (present || (!link.matchAspect && link.presentation == .desktop))
+        }
+    }
+
+    var linkTargets: [LinkTarget] {
+        var devices = [CGDirectDisplayID](repeating: 0, count: 64)
+        var count: UInt32 = 0
+        guard CGGetOnlineDisplayList(64, &devices, &count) == .success else { return [] }
+        let screens = NSScreen.screens
+        return devices.prefix(Int(count)).compactMap { id in
+            guard !virtualDisplayIDs.contains(id), let identity = DisplayKey.resolve(id) else { return nil }
+            let name = screens.first { $0.studioID == id }?.localizedName ?? "Дисплей \(id)"
+            let size = CGDisplayBounds(id).size
+            return LinkTarget(id: id, key: DisplayKey(identity: identity, label: name), size: size)
+        }
+    }
+
+    private func linked(_ setup: VirtualConfiguration) -> LinkTarget? {
+        guard let link = setup.options?.link else { return nil }
+        let matching = linkTargets.filter { $0.key.identity == link.display.identity }
+        return matching.count == 1 ? matching.first : nil
+    }
+
+    public func mirrorTarget(for setup: VirtualConfiguration) -> CGDirectDisplayID? {
+        guard setup.options?.link?.presentation == .mirror else { return nil }
+        return linked(setup)?.id
+    }
+
+    private func evaluateAssociations() {
+        let sources = Set(linkTargets.map(\.key.identity))
+        guard !sources.isEmpty else { return }
+        let action = associationState.update(sources, entries: savedDisplays)
+        let remove = panels.filter { action.disconnect.contains($0.configuration.id) }.map(\.id)
+        for id in remove { removeVirtualDisplay(id) }
+        let requested = action.connect.filter { !isConnected($0) }
+        if !requested.isEmpty { onAssociatedDisplays?(requested) }
+    }
     public var isStreaming: Bool { !sessions.isEmpty }
     var supportsVirtual: Bool { LDVirtualPanel.isSupported }
     var supportsVirtualHDR: Bool { LDVirtualPanel.canRequestHDR }
@@ -91,14 +162,30 @@ public final class StudioController: NSObject, ObservableObject {
         guard setup.width == width, setup.height == height, setup.refresh == refresh, setup.retina == retina else {
             throw StudioError("Параметры экрана не совпадают с выбранным шаблоном.")
         }
-        let mode = try setup.validatedMode()
+        _ = try setup.validatedMode()
+        let target = linked(setup)
+        if let link = setup.options?.link {
+            if link.rule == .absent && target != nil {
+                throw StudioError("Для этого режима связанный экран должен быть отключён.")
+            }
+            if target == nil && (link.rule == .present || link.presentation != .desktop || link.matchAspect) {
+                throw StudioError(
+                    "Подключите связанный дисплей «\(link.display.label)» и убедитесь, что macOS распознала его.")
+            }
+        }
+        let advertised = try setup.modes(matching: target?.size)
+        guard let mode = advertised.first else { throw StudioError("Не задано ни одного режима.") }
+        let extras = advertised.dropFirst().map {
+            [NSNumber(value: $0.width), NSNumber(value: $0.height), NSNumber(value: $0.refresh)]
+        }
         guard !panels.contains(where: { $0.configuration.serial == setup.serial }) else {
             throw StudioError("Виртуальный экран уже подключён.")
         }
         let name = setup.name.isEmpty ? "LumaDeck \(nextNumber)" : setup.name
         let display = try LDVirtualPanel(
             name: name, width: UInt32(mode.width), height: UInt32(mode.height),
-            refresh: mode.refresh, retina: mode.retina, hdr: setup.hdr, serial: setup.serial)
+            refresh: mode.refresh, retina: mode.retina, hdr: setup.hdr, serial: setup.serial,
+            additionalModes: extras, diagonal: setup.options?.diagonal ?? 0)
         nextNumber += 1
         registrations[display.displayID] = display
         panels.append(VirtualPanel(name: name, configuration: setup, id: display.displayID))
@@ -110,11 +197,28 @@ public final class StudioController: NSObject, ObservableObject {
         guard let item = panels.first(where: { $0.id == id }), registrations[id] != nil else {
             throw StudioError("Виртуальный экран уже отключён.")
         }
-        guard item.configuration.hdr else { return }
-        guard let screen = NSScreen.screens.first(where: { $0.studioID == id }),
-            screen.maximumPotentialExtendedDynamicRangeColorComponentValue > 1
-        else {
-            throw StudioError("macOS не подтвердила HDR виртуального дисплея. Попробуйте создать обычный экран.")
+        if item.configuration.hdr {
+            guard let screen = NSScreen.screens.first(where: { $0.studioID == id }),
+                screen.maximumPotentialExtendedDynamicRangeColorComponentValue > 1
+            else {
+                throw StudioError("macOS не подтвердила HDR виртуального дисплея. Попробуйте создать обычный экран.")
+            }
+        }
+        if item.configuration.options?.link?.presentation == .stream {
+            guard let target = linked(item.configuration), !busy,
+                !occupied.contains(target.id), CGDisplayMirrorsDisplay(target.id) == 0,
+                CGDisplayMirrorsDisplay(id) == 0
+            else {
+                throw StudioError("Для трансляции нужны свободные независимые экраны. Отключите видеоповтор.")
+            }
+            guard CGPreflightScreenCaptureAccess() else {
+                throw StudioError("Сначала дайте LumaDeck доступ к записи экрана в настройках конфиденциальности.")
+            }
+            let req = try CaptureRequest(
+                kind: .display, display: id, target: target.id, occupied: occupied,
+                fps: 60, cursor: true, hdr: false, effects: VideoEffects())
+            pending = req
+            startDisplay(id, request: req, allowPrompt: false)
         }
     }
 
@@ -126,13 +230,24 @@ public final class StudioController: NSObject, ObservableObject {
     }
 
     public func stopAll() {
+        recheckAssociations?.cancel()
+        onAssociatedDisplays = nil
         stopPreview()
         panels.removeAll()
         registrations.removeAll()
     }
 
     @objc private func screenParametersDidChange(_ notification: Notification) {
+        for session in sessions { session.pointer.disable() }
         refreshScreens()
+        recheckAssociations?.cancel()
+        guard onAssociatedDisplays != nil else { return }
+        scheduleStreams()
+        recheckAssociations = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1200000000)
+            guard !Task.isCancelled else { return }
+            self?.evaluateAssociations()
+        }
     }
 
     func refreshScreens() {
@@ -170,14 +285,23 @@ public final class StudioController: NSObject, ObservableObject {
         do {
             let request = try CaptureRequest(
                 kind: captureKind, display: displayID, target: targetID, occupied: occupied,
-                fps: fps, cursor: showCursor, hdr: captureHDR, effects: effects)
+                fps: fps, cursor: showCursor, hdr: captureHDR, effects: effects, detail: detail)
+            start(request)
+        } catch { previewError = error.localizedDescription }
+    }
+
+    func start(_ request: CaptureRequest, allowPrompt: Bool = true) {
+        guard !busy else { return }
+        previewError = nil
+        permissionDenied = false
+        do {
             if request.hdr, !targets.contains(where: { $0.edr && (request.targetID == 0 || request.targetID == $0.id) })
             {
                 throw StudioError("Для HDR выберите дисплей с поддержкой расширенного динамического диапазона.")
             }
             pending = request
-            if captureKind == .display {
-                startDisplay(displayID, request: request)
+            if let displayID = request.sourceID {
+                startDisplay(displayID, request: request, allowPrompt: allowPrompt)
             } else {
                 pick(request)
             }
@@ -202,8 +326,8 @@ public final class StudioController: NSObject, ObservableObject {
         if request.kind == .apps { picker.present(using: .application) } else { picker.present(using: .window) }
     }
 
-    private func startDisplay(_ displayID: CGDirectDisplayID, request: CaptureRequest) {
-        guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
+    private func startDisplay(_ displayID: CGDirectDisplayID, request: CaptureRequest, allowPrompt: Bool = true) {
+        guard CGPreflightScreenCaptureAccess() || (allowPrompt && CGRequestScreenCaptureAccess()) else {
             cancelPending()
             permissionDenied = true
             previewError =
@@ -253,6 +377,10 @@ public final class StudioController: NSObject, ObservableObject {
                     self?.fail(error, id: request.id)
                 })
             live.window.delegate = self
+            live.window.canvas.pictureMenu = { [weak self, weak live] in
+                guard let self, let live, self.sessions.contains(where: { $0.id == live.id }) else { return nil }
+                return live.pictureMenu(self.sessions)
+            }
             starting = live
             try await live.stream.startCapture()
             guard pending?.id == request.id else {
@@ -306,12 +434,18 @@ public final class StudioController: NSObject, ObservableObject {
     }
 
     public func stopPreview() {
+        streamTask?.cancel()
+        streamQueue.removeAll()
         cancelPending()
         for id in sessions.map(\.id) { stop(id) }
     }
 }
 
 extension StudioController: NSWindowDelegate {
+    public func windowDidEndLiveResize(_ notification: Notification) {
+        (notification.object as? PreviewPanel)?.snapIfNeeded()
+    }
+
     public func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow,
             let session = sessions.first(where: { $0.window === window })

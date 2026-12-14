@@ -1,6 +1,7 @@
 import Foundation
 import DeckCore
 import LightKit
+import MonitorKit
 import Darwin
 
 // One request per connection. Never listen on a network interface. Require
@@ -130,6 +131,11 @@ extension Deck {
             ])
         }
         if args == ["virtuals"] { return try json(studio.savedDisplays) }
+        if command == "signal", args.count == 2, let s = available.first(where: { $0.id == UInt32(args[1]) }),
+            s.isCurrent
+        {
+            return try MonitorControl.signalReport(s.id)
+        }
         if command == "state", args.count == 2, let s = available.first(where: { $0.id == UInt32(args[1]) }) {
             return try json(light.settings(s.id))
         }
@@ -188,6 +194,8 @@ extension Deck {
                     "contrast": (\.contrast, 60...150, 100), "gamma": (\.gamma, 60...180, 100),
                     "tint": (\.tint, -100...100, 100),
                     "red": (\.red, 50...125, 100), "green": (\.green, 50...125, 100), "blue": (\.blue, 50...125, 100),
+                    "redGamma": (\.redGamma, 60...180, 100), "greenGamma": (\.greenGamma, 60...180, 100),
+                    "blueGamma": (\.blueGamma, 60...180, 100),
                     "boost": (\.boost, 100...200, 100),
                 ]
                 guard let (path, range, divisor) = parameters[command], let value, range.contains(value) else {

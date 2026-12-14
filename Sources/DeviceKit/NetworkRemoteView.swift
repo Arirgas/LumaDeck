@@ -44,14 +44,16 @@ public struct NetworkRemoteView: View {
                             systemImage: "exclamationmark.triangle"
                         ).font(.callout).foregroundStyle(.orange)
                     }
-                    HStack {
-                        Button(kind.socket ? "Подключить" : "Проверить") { start(.check) }
-                            .buttonStyle(.borderedProminent).disabled(ip.isEmpty)
-                        if !token.isEmpty {
-                            Button("Забыть ключ") { reset() }.buttonStyle(.link)
+                    if kind != .musicCast {
+                        HStack {
+                            Button(kind.socket ? "Подключить" : "Проверить") { start(.check) }
+                                .buttonStyle(.borderedProminent).disabled(ip.isEmpty)
+                            if !token.isEmpty {
+                                Button("Забыть ключ") { reset() }.buttonStyle(.link)
+                            }
+                            Spacer()
+                            if busy { ProgressView().controlSize(.small) }
                         }
-                        Spacer()
-                        if busy { ProgressView().controlSize(.small) }
                     }
                     if !status.isEmpty {
                         Text(status).foregroundStyle(error ? Color.orange : .secondary)
@@ -59,32 +61,37 @@ public struct NetworkRemoteView: View {
                     }
                 }.textFieldStyle(.roundedBorder).padding(9)
             }
-            GroupBox {
-                VStack(alignment: .leading, spacing: 12) {
-                    Label("Сетевой пульт", systemImage: "appletvremote.gen4").font(.headline)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 110))], spacing: 8) {
-                        ForEach(kind.buttons) { command in
-                            Button {
-                                start(command)
-                            } label: {
-                                Text(title(command)).frame(maxWidth: .infinity)
+            if kind == .musicCast {
+                YamahaView(host: ip).id(ip)
+            } else {
+                GroupBox {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Label("Сетевой пульт", systemImage: "appletvremote.gen4").font(.headline)
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 110))], spacing: 8) {
+                            ForEach(kind.buttons) { command in
+                                Button {
+                                    start(command)
+                                } label: {
+                                    Text(title(command)).frame(maxWidth: .infinity)
+                                }
                             }
                         }
-                    }
-                    if kind == .assistant {
-                        if !sources.isEmpty {
-                            Menu("Выбрать вход") {
-                                ForEach(sources, id: \.self) { source in
-                                    Button(source) { start(.source, source: source) }
-                                }
-                            }.fixedSize()
-                        } else {
-                            Text("Нажмите «Проверить», чтобы получить доступные входы.").font(.callout).foregroundStyle(
-                                .secondary)
+                        if kind == .assistant {
+                            if !sources.isEmpty {
+                                Menu("Выбрать вход") {
+                                    ForEach(sources, id: \.self) { source in
+                                        Button(source) { start(.source, source: source) }
+                                    }
+                                }.fixedSize()
+                            } else {
+                                Text("Нажмите «Проверить», чтобы получить доступные входы.").font(.callout)
+                                    .foregroundStyle(
+                                        .secondary)
+                            }
                         }
-                    }
-                }.padding(9)
-            }.disabled(ip.isEmpty)
+                    }.padding(9)
+                }.disabled(ip.isEmpty)
+            }
             Text(
                 "Только локальная сеть, без поиска устройств. Ключи хранятся в памяти до смены адреса или закрытия раздела. Набор команд зависит от модели."
             )

@@ -57,6 +57,11 @@ struct LayoutView: View {
                                 guard screens.count > 1 else { return }
                                 var x = rect.minX + drag.translation.width / factor
                                 var y = rect.minY + drag.translation.height / factor
+                                if let step = deck.preferences.grid, step > 0 {
+                                    let unit = CGFloat(step)
+                                    x = (x / unit).rounded() * unit
+                                    y = (y / unit).rounded() * unit
+                                }
                                 for other in screens where item.key != other.key {
                                     let target = frame(other)
                                     for edge in [target.maxX, target.minX - rect.width, target.minX]
@@ -71,7 +76,13 @@ struct LayoutView: View {
             }.frame(height: 210).background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12)).clipped()
             if screens.count > 1 {
                 HStack {
-                    Text("Перетащите экраны и выберите главный.").foregroundStyle(.secondary)
+                    Picker(
+                        "Сетка",
+                        selection: Binding(get: { deck.preferences.grid ?? 0 }, set: { deck.preferences.grid = $0 })
+                    ) {
+                        Text("Без сетки").tag(0)
+                        ForEach([8, 16, 32, 64, 100], id: \.self) { step in Text("\(step) пт").tag(step) }
+                    }.fixedSize()
                     Spacer()
                     Picker("Главный", selection: $primary) {
                         ForEach(screens) { item in Text(item.name).tag(item.key) }
@@ -103,6 +114,12 @@ struct LayoutView: View {
                     }
                 }
                 if item.inUse {
+                    let source = deck.screens.first(where: { $0.id == item.mirroredBy })?.key ?? ""
+                    let mode = deck.option(item, \.mirror)
+                    Toggle(
+                        "Защищать режим видеоповтора",
+                        isOn: .init(get: { mode.wrappedValue != nil }, set: { mode.wrappedValue = $0 ? source : nil })
+                    ).disabled(deck.preferences.protection != nil)
                     HStack {
                         Text(item.current?.size.detail ?? "—").foregroundStyle(.secondary)
                         Spacer()
@@ -126,6 +143,8 @@ struct LayoutView: View {
                 }
             }
         }
+        AlignmentEditor()
+        WindowRecallView()
     }
 
     private func frame(_ screen: Screen) -> CGRect {

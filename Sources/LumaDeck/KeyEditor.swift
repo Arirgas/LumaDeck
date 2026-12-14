@@ -8,13 +8,15 @@ struct KeyBinding: Codable, Hashable {
     static let bases = [
         kVK_ANSI_L, kVK_UpArrow, kVK_DownArrow, kVK_LeftArrow, kVK_RightArrow, kVK_ANSI_0,
         kVK_ANSI_T, kVK_ANSI_H, kVK_ANSI_P, kVK_ANSI_A, kVK_ANSI_M, kVK_ANSI_N, kVK_ANSI_9, kVK_ANSI_8, kVK_ANSI_7,
-        kVK_ANSI_B,
+        kVK_ANSI_B, kVK_ANSI_R, kVK_ANSI_W, kVK_ANSI_C, kVK_ANSI_I, kVK_ANSI_S, kVK_ANSI_G, kVK_ANSI_X, kVK_ANSI_V,
     ]
     static let actions = [
         "Показать или скрыть окно", "Ярче", "Темнее", "Предыдущий избранный режим", "Следующий избранный режим",
         "Сбросить эффекты",
         "Пульт ТВ", "Переключить HDR", "Профили", "Панель звука", "Монитор", "Переключить Night Shift",
         "Микшер · громче", "Микшер · тише", "Микшер · без звука", "Чёрный экран",
+        "Плавающий пульт ТВ", "Теплее", "Холоднее", "Следующий ICC", "Отключить сон на час или отменить таймер",
+        "Применить привязки", "Остановить показ", "Студия",
     ]
     static let keys: [(String, Int)] = [
         ("↑", kVK_UpArrow), ("↓", kVK_DownArrow), ("←", kVK_LeftArrow), ("→", kVK_RightArrow),
@@ -42,6 +44,7 @@ struct KeyAction: Identifiable {
     let label: String
     let binding: KeyBinding
     var profile: UUID?
+    var control: UUID?
 }
 extension Deck {
     var keyActions: [KeyAction] {
@@ -58,6 +61,14 @@ extension Deck {
                     id: item.id.uuidString, label: "Профиль · " + item.name,
                     binding: preferences.keyBindings?[item.id.uuidString]
                         ?? KeyBinding(code: kVK_ANSI_1, enabled: false), profile: item.id))
+        }
+        for item in preferences.accessories ?? [] where item.enabled && (item.style == .button || item.style == .toggle)
+        {
+            list.append(
+                KeyAction(
+                    id: item.id.uuidString, label: "Интеграция · " + item.name,
+                    binding: preferences.keyBindings?[item.id.uuidString]
+                        ?? KeyBinding(code: kVK_ANSI_D, enabled: false), control: item.id))
         }
         return list
     }
@@ -119,11 +130,14 @@ struct KeyEditor: View {
                 selection: .init(
                     get: { deck.preferences.hudLocation ?? "bottom" }, set: { deck.preferences.hudLocation = $0 })
             ) {
+                Text("У выреза · с кнопками").tag("notch")
                 Text("Сверху").tag("top")
                 Text("В центре").tag("middle")
                 Text("Снизу").tag("bottom")
             }
+            Toggle("Яркость в нитах, если доступно", isOn: deck.flag(\.showNits))
             Button("Пример") { deck.hud("sun.max.fill", "Яркость  75 %", 0.75) }.glassAction()
         }
+        Toggle("Передавать индикаторы другим приложениям на Mac", isOn: deck.flag(\.externalFeedback))
     }
 }

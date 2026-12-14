@@ -49,6 +49,8 @@ enum LumaDeck {
     private let panel = NSPopover()
     private var item: NSStatusItem!
     private var window: NSWindow?
+    private var pinned: NSPanel?
+    private let media = MediaKeys()
     private var prompt: NSPanel?
     private var indicator: NSPanel?
     private var hideIndicator: Timer?
@@ -58,6 +60,7 @@ enum LumaDeck {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         deck.open = { [weak self] page in self?.show(page) }
+        deck.showRemote = { [weak self] screen in self?.pin(screen) }
         deck.quit = { NSApp.terminate(nil) }
         deck.showPrompt = { [weak self] visible in self?.confirm(visible) }
         deck.hud = { [weak self] icon, title, value in self?.hud(icon, title, value) }
@@ -74,6 +77,7 @@ enum LumaDeck {
             deck.logEvent("Канал управления занят. Закройте второй экземпляр LumaDeck и откройте приложение заново.")
         }
         deck.start()
+        media.start(deck: deck, action: { [weak self] id in self?.action(id) })
         registerKeys()
         let event = NSAppleEventManager.shared().currentAppleEvent
         let isLogin = event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
@@ -184,7 +188,35 @@ enum LumaDeck {
         if let eventHandler { RemoveEventHandler(eventHandler) }
         Self.currentDeck = nil
         control = nil
+        media.stop()
+        pinned?.close()
         deck.stop()
+    }
+
+    private func pin(_ screen: Screen) {
+        guard !screen.builtin, screen.active, screen.isCurrent else { return }
+        pinned?.close()
+        let win = NSPanel(
+            contentRect: .init(x: 0, y: 0, width: 482, height: 630),
+            styleMask: [.titled, .closable, .resizable, .utilityWindow], backing: .buffered, defer: false)
+        win.title = "Пульт · " + screen.name
+        win.contentView = NSHostingView(
+            rootView: PinnedRemote(displayID: screen.id, key: screen.key).environmentObject(deck))
+        win.contentMinSize = NSSize(width: 426, height: 360)
+        win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        win.isReleasedWhenClosed = false
+        win.isFloatingPanel = true
+        win.hidesOnDeactivate = false
+        win.level = .floating
+        win.delegate = self
+        win.center()
+        pinned = win
+        win.makeKeyAndOrderFront(nil)
+    }
+    func windowWillClose(_ notification: Notification) {
+        if let closing = notification.object as? NSWindow, closing === pinned {
+            pinned?.contentView = nil; pinned = nil
+        }
     }
 
     private func registerKeys() {
@@ -260,13 +292,53 @@ enum LumaDeck {
         }
         if id == 15, let s = deck.current { deck.curtains.flip(s); return }
         if id >= KeyBinding.bases.count {
-            guard deck.keyActions.indices.contains(Int(id)),
-                let profile = deck.preferences.profiles.first(where: { $0.id == deck.keyActions[Int(id)].profile })
-            else { return }
-            deck.apply(profile)
+            guard deck.keyActions.indices.contains(Int(id)) else { return }
+            let entry = deck.keyActions[Int(id)]
+            if let profile = deck.preferences.profiles.first(where: { $0.id == entry.profile }) {
+                deck.apply(profile)
+            } else if let item = deck.preferences.accessories?.first(where: { $0.id == entry.control && $0.enabled }),
+                let s = deck.available.first(where: { $0.key == item.key })
+            {
+                deck.integrations.run(item, s)
+            }
             return
         }
         guard let screen = deck.current, screen.active else { return }
+        if id == 16 {
+            if !screen.builtin {
+                pin(screen)
+            } else if let tv = deck.available.first(where: {
+                !$0.builtin && !deck.studio.virtualDisplayIDs.contains($0.id)
+            }) {
+                pin(tv)
+            } else {
+                show(.remote)
+            }
+            return
+        }
+        if id == 17 || id == 18 {
+            let t = min(9000, max(2500, deck.light.settings(screen.id).temperature + (id == 17 ? -250 : 250)))
+            deck.adjust(t, \.temperature, screen)
+            hud("thermometer.medium", "\(Int(t)) К", (t - 2500) / 6500)
+            return
+        }
+        if id == 19 {
+            let paths = deck.preferences.displayOptions?[screen.key]?.favoriteICC ?? []
+            let ordered = paths.compactMap { path in deck.profiles.first(where: { $0.id == path }) }
+            guard !ordered.isEmpty else { hud("star", "Нет избранных ICC", nil); return }
+            let next = ((ordered.firstIndex(where: { $0.id == screen.customICC }) ?? -1) + 1) % ordered.count
+            deck.changeICC(screen, url: ordered[next].url)
+            return
+        }
+        if id == 20 {
+            let minutes = deck.tools.until == nil ? 60 : 0
+            deck.tools.prevent(for: minutes, deck: deck)
+            hud("moon.zzz", minutes > 0 ? "Без сна на час" : "Таймер снят", nil)
+            return
+        }
+        if id == 21 { deck.applyAdaptive(automatic: false); return }
+        if id == 22 { deck.studio.stopPreview(); return }
+        if id == 23 { show(.studio); return }
         if id == 7 {
             if screen.hdr >= 0 {
                 deck.changeHDR(screen, to: screen.hdr == 0)
@@ -279,7 +351,11 @@ enum LumaDeck {
             deck.light.refresh()
             deck.adjust(deck.light.brightness(screen.id) + (id == 1 ? 0.05 : -0.05), \.brightness, screen)
             let value = deck.light.brightness(screen.id)
-            hud("sun.max.fill", "Яркость  \(Int((value*100).rounded())) %", value)
+            if deck.preferences.showNits == true, let nits = deck.light.nits(screen.id) {
+                hud("sun.max.fill", "Яркость ≈ \(Int(nits.rounded())) нит", value)
+            } else {
+                hud("sun.max.fill", "Яркость  \(Int((value*100).rounded())) %", value)
+            }
         } else {
             let sizes = screen.sizes.filter { deck.hasStar($0, for: screen) }
             guard !sizes.isEmpty else { hud("star", "Нет избранных режимов", nil); return }
@@ -304,28 +380,60 @@ enum LumaDeck {
                 Task { @MainActor in self?.item.button?.title = "" }
             }
         }
+        if deck.preferences.externalFeedback == true {
+            var info: [String: Any] = ["symbol": icon, "title": title, "display": Int(deck.selected)]
+            if let value { info["value"] = value }
+            DistributedNotificationCenter.default().postNotificationName(
+                .init("org.lumadeck.macos.hud"), object: nil, userInfo: info, deliverImmediately: true)
+        }
         guard deck.preferences.hudStyle != "off" else { return }
         let compact = deck.preferences.hudStyle == "compact"
-        let height: CGFloat = compact ? 46 : 78
+        let interactive = deck.preferences.hudLocation == "notch"
+        let height: CGFloat = interactive ? 54 : compact ? 46 : 78
         var y = screen.visibleFrame.minY + 64
         if deck.preferences.hudLocation == "top" { y = screen.visibleFrame.maxY - height - 32 }
         if deck.preferences.hudLocation == "middle" { y = screen.visibleFrame.midY - height / 2 }
+        if interactive { y = screen.frame.maxY - max(23, screen.safeAreaInsets.top) - height - 4 }
         let rect = NSRect(x: screen.frame.midX - 128, y: y, width: 256, height: height)
         let win = NSPanel(
             contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         win.isOpaque = false
         win.backgroundColor = .clear
         win.level = .statusBar
-        win.ignoresMouseEvents = true
+        win.ignoresMouseEvents = !interactive
         win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        win.contentView = NSHostingView(
-            rootView: VStack(spacing: 10) {
-                Label(title, systemImage: icon).lineLimit(1).font(.headline)
-                if let value, !compact { ProgressView(value: value).tint(.lagoon) }
-            }.frame(width: 206).frame(width: 256, height: height).floatingPane(radius: 24))
+        if interactive {
+            let speaker = icon.hasPrefix("speaker.")
+            win.contentView = NSHostingView(
+                rootView:
+                    HStack(spacing: 8) {
+                        Button { [weak self] in
+                            self?.action(speaker ? 13 : 2)
+                        } label: {
+                            Image(systemName: "minus")
+                        }.glassAction()
+                        Button { [weak self] in
+                            self?.show(speaker ? .sound : .overview)
+                        } label: {
+                            Label(title, systemImage: icon).lineLimit(1).minimumScaleFactor(0.75).frame(width: 142)
+                        }.buttonStyle(.plain)
+                        Button { [weak self] in
+                            self?.action(speaker ? 12 : 1)
+                        } label: {
+                            Image(systemName: "plus")
+                        }.glassAction()
+                    }.frame(width: 256, height: height).floatingPane(radius: 23))
+        } else {
+            win.contentView = NSHostingView(
+                rootView: VStack(spacing: 10) {
+                    Label(title, systemImage: icon).lineLimit(1).font(.headline)
+                    if let value, !compact { ProgressView(value: value).tint(.lagoon) }
+                }.frame(width: 206).frame(width: 256, height: height).floatingPane(radius: 24))
+        }
         win.orderFrontRegardless()
         indicator = win
-        hideIndicator = Timer.scheduledTimer(withTimeInterval: 1.35, repeats: false) { [weak self] _ in
+        hideIndicator = Timer.scheduledTimer(withTimeInterval: interactive ? 3.0 : 1.35, repeats: false) {
+            [weak self] _ in
             Task { @MainActor in
                 self?.indicator?.orderOut(nil); self?.indicator = nil
             }

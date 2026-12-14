@@ -40,6 +40,7 @@ enum VCP: UInt8, CaseIterable {
     case redBlack = 0x6c
     case greenBlack = 0x6e
     case blueBlack = 0x70
+    case power = 0xd6
     case tvSharpness = 0x8c
     case tvContrast = 0x8e
     case tvBlack = 0x92
@@ -59,14 +60,14 @@ enum VCP: UInt8, CaseIterable {
     static let basic: [Self] = [.brightness, .contrast, .volume, .mute, .input]
     static let standardInputs: [UInt16] = [1, 2, 3, 4, 0x0f, 0x10, 0x11, 0x12]
     static let advanced: [Self] = [
-        .redGain, .greenGain, .blueGain, .sharpness, .saturation, .hue, .redBlack, .greenBlack, .blueBlack,
+        .redGain, .greenGain, .blueGain, .sharpness, .saturation, .hue, .redBlack, .greenBlack, .blueBlack, .power,
     ]
     static let tv: [Self] = [.tvSharpness, .tvContrast, .tvBlack]
     static let sixAxis: [Self] = [
         .redSaturation, .yellowSaturation, .greenSaturation, .cyanSaturation, .blueSaturation, .magentaSaturation,
         .redHue, .yellowHue, .greenHue, .cyanHue, .blueHue, .magentaHue,
     ]
-    var continuous: Bool { self != .mute && self != .input }
+    var continuous: Bool { self != .mute && self != .input && self != .power }
     var hex: String { String(format: "0x%02X", rawValue) }
     var name: String { String(describing: self) }
 
@@ -89,6 +90,10 @@ enum VCP: UInt8, CaseIterable {
 
     func validatedTarget(_ value: UInt16, current: Reading, inputs: [UInt16] = []) throws -> UInt16 {
         switch self {
+        case .power:
+            guard (1...4).contains(current.current), (1...4).contains(value), inputs.contains(value),
+                current.maximum == 0 || value <= current.maximum
+            else { throw DDCError.invalidValue }
         case .input:
             let allowed = inputs.isEmpty ? Self.standardInputs : inputs
             guard (1...255).contains(current.current), (1...255).contains(value), allowed.contains(value),
@@ -115,13 +120,13 @@ enum VCP: UInt8, CaseIterable {
         read: () throws -> Reading, value: (Reading) throws -> UInt16,
         inputs: () throws -> [UInt16], write: (UInt16) throws -> Void
     ) throws -> Reading? {
-        let options: [UInt16] = self == .input ? (try? inputs()) ?? [] : []
+        let options: [UInt16] = [.input, .power].contains(self) ? (try? inputs()) ?? [] : []
         let current = try read()
         let desired = try value(current)
         let target = try validatedTarget(desired, current: current, inputs: options)
         if target == current.current { return current }
         try write(target)
-        if self == .input { return nil }
+        if self == .input || (self == .power && target != 1) { return nil }
         guard let actual = try? read(), actual.current == target else { throw DDCError.unconfirmed }
         return actual
     }
@@ -144,6 +149,7 @@ enum VCP: UInt8, CaseIterable {
         case .volume: return "Громкость"
         case .mute: return "Без звука"
         case .input: return "Видеовход"
+        case .power: return "Питание"
         case .redGain: return "Усиление R"
         case .greenGain: return "Усиление G"
         case .blueGain: return "Усиление B"
@@ -168,6 +174,16 @@ enum VCP: UInt8, CaseIterable {
         case .cyanHue: return "Оттенок C"
         case .blueHue: return "Оттенок B"
         case .magentaHue: return "Оттенок M"
+        }
+    }
+
+    static func powerName(_ code: UInt16) -> String {
+        switch code {
+        case 1: return "Включено"
+        case 2: return "Ожидание"
+        case 3: return "Сон"
+        case 4: return "Выключено"
+        default: return "Неизвестно"
         }
     }
 
@@ -229,6 +245,8 @@ enum DDC {
         switch code {
         case .mute:
             guard [1, 2].contains(value & 0xff) else { throw DDCError.unsupported }
+        case .power:
+            guard (1...4).contains(value) else { throw DDCError.unsupported }
         case .input:
             guard (1...255).contains(value) else { throw DDCError.unsupported }
         default: _ = try reading.normalized()
@@ -248,7 +266,13 @@ enum DDC {
     }
 
     static func inputCodes(in capabilities: String) -> [UInt16] {
-        // Only accept a 60(...) list nested immediately inside vcp(...).
+        options(for: .input, in: capabilities)
+    }
+
+    static func options(for code: VCP, in capabilities: String) -> [UInt16] {
+        // Only accept a code(...) list nested immediately inside vcp(...).
+        let token = String(code.hex.dropFirst(2)).lowercased()
+
         let lowercase = capabilities.lowercased()
         guard let begin = lowercase.range(of: #"vcp\s*\("#, options: .regularExpression) else { return [] }
         var depth = 1
@@ -258,7 +282,7 @@ enum DDC {
                 depth += 1
                 if depth == 2 {
                     let feature = top.split(whereSeparator: { $0.isWhitespace }).last
-                    top = feature == "60" ? "(" : ""
+                    top = feature.map(String.init) == token ? "(" : ""
                 }
             } else if character == ")" {
                 depth -= 1

@@ -15,6 +15,7 @@ enum CLI {
           LumaDeck ddc [ID]                Яркость внешнего монитора по DDC/CI
           LumaDeck ddc ID 0…100            Задать яркость внешнего монитора
           LumaDeck cec [ID]                Прочитать состояние HDMI-CEC без команд ТВ
+          LumaDeck signal [ID]             Формат сигнала и варианты драйвера, JSON
           LumaDeck link [ID]               Состояние DPCD, DSC и CEC
           LumaDeck cec ID КОМАНДА          Команда ТВ по HDMI-CEC
           LumaDeck vcp ID ИМЯ [ЗНАЧЕНИЕ]    Чтение или запись значения DDC
@@ -53,12 +54,15 @@ enum CLI {
                     let result = ToolProtocol.response(to: Data(line.utf8)) { arguments in
                         switch arguments[0] {
                         case "displays": return try list(Screen.all(), json: true)
+                        case "signal": return try MonitorControl.signalReport(target(arguments[1]).id)
                         case "modes": return try modesJSON(target(arguments[1]))
                         default: return try ControlPort.request(arguments)
                         }
                     }
                     if let result { FileHandle.standardOutput.write(result + Data([10])) }
                 }
+            case "signal" where params.count <= 1:
+                print(try MonitorControl.signalReport(target(params.first).id))
             case "link" where params.count <= 1:
                 let screen = try target(params.first)
                 let report = try waitFor { try await CEC.link(screen.id) }

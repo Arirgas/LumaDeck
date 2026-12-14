@@ -40,7 +40,7 @@ private struct OverridePanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             if let device {
-                signalCard
+                signalCard(device)
                 nativeCard(device)
                 editor(device)
             }
@@ -60,7 +60,7 @@ private struct OverridePanel: View {
         }
     }
 
-    private var signalCard: some View {
+    private func signalCard(_ device: OverrideDevice) -> some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
@@ -75,11 +75,11 @@ private struct OverridePanel: View {
                             "\(signal.width) × \(signal.height) · \(signal.hz.formatted(.number.precision(.fractionLength(0...2)))) Гц"
                     )
                     if !signal.formats.isEmpty {
-                        DisclosureGroup("Доступные форматы цвета (\(signal.formats.count))") {
+                        DisclosureGroup("Возможности драйвера (\(signal.formats.count))") {
                             VStack(alignment: .leading, spacing: 6) {
                                 ForEach(signal.formats, id: \.self) { Text($0) }
                                 Text(
-                                    "Драйвер перечисляет варианты для этой развёртки. Точный активный формат он не сообщает."
+                                    "Часть форматов может быть недоступна на текущем подключении. Для выбора нужны совпадающие режимы QuartzCore и драйвера."
                                 )
                                 .font(.callout).foregroundStyle(.secondary)
                             }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 5)
@@ -88,6 +88,7 @@ private struct OverridePanel: View {
                 } else {
                     Text("Драйвер не передал данные о форматах сигнала.").foregroundStyle(.secondary)
                 }
+                SignalControls(device: device, signal: $signal, physical: physical)
                 if !physical {
                     Text("Для записи настроек требуется встроенная панель или внешний монитор с доступным EDID.")
                         .font(.callout).foregroundStyle(.secondary)
@@ -234,6 +235,35 @@ private struct OverridePanel: View {
                                 }
                             }
                         }.padding(.top, 6)
+                    }
+                    if let baseline, let signal, let vics = try? EDIDEditor.vics(in: baseline.data) {
+                        let timings = signal.timings.filter { vics.contains($0.vic) }
+                        if !timings.isEmpty {
+                            DisclosureGroup("Предпочтительная развёртка") {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    if let first = parsed?.firstTiming { LabeledContent("В копии EDID", value: first) }
+                                    Menu("Заменить в копии…") {
+                                        ForEach(timings) { candidate in
+                                            Button(candidate.title) {
+                                                perform {
+                                                    let data = try candidate.apply(
+                                                        to: EDIDEditor.parse(draft), original: baseline.data)
+                                                    draft = EDIDEditor.hex(data)
+                                                    message =
+                                                        "В копию EDID добавлен предпочтительный режим "
+                                                        + candidate.title
+                                                }
+                                            }
+                                        }
+                                    }.fixedSize()
+                                    Text(
+                                        "Заменяет первое описание развёртки. В списке только режимы CTA, которые подтвердили драйвер и сам дисплей. Формат EDID допускает тактовую частоту до 655,35 МГц. macOS может сохранить текущую развёртку."
+                                    )
+                                    .font(.callout).foregroundStyle(.secondary).fixedSize(
+                                        horizontal: false, vertical: true)
+                                }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
+                            }
+                        }
                     }
                     DisclosureGroup("Байты EDID", isExpanded: $hexExpanded) {
                         TextEditor(text: $draft).font(.system(size: 12, design: .monospaced)).frame(height: 155)

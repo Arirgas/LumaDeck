@@ -1,0 +1,397 @@
+import AppKit
+import ApplicationServices
+import DeckCore
+import SwiftUI
+
+@MainActor
+final class WindowRecall: ObservableObject {
+    var mayRestore: () -> Bool = { true }
+    @Published private(set) var snapshots: [WindowSnapshot] = []
+    @Published private(set) var busy = false
+    @Published private(set) var message: String?
+    @Published private(set) var canUndo = false
+
+    private static let key = "LumaDeck.WindowPositions.v1"
+    private var previous: [MovedWindow] = []
+    private var undoDesktops: [WindowDesktop] = []
+    private var topology: [String]?
+    private var scheduled: Task<Void, Never>?
+    private var generation = UUID()
+
+    init() {
+        topology = WindowDesktop.signature(Self.desktops())
+        if let data = UserDefaults.standard.data(forKey: Self.key),
+            let items = try? PropertyListDecoder().decode([WindowSnapshot].self, from: data)
+        {
+            var seen = Set<UUID>()
+            snapshots = items.filter { seen.insert($0.id).inserted }
+        }
+    }
+
+    private static func desktops() -> [WindowDesktop] {
+        let mainHeight = CGDisplayBounds(CGMainDisplayID()).height
+        return NSScreen.screens.compactMap { screen in
+            guard
+                let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value,
+                CGDisplayMirrorsDisplay(id) == kCGNullDirectDisplay
+            else { return nil }
+            let frame = WindowDesktop.accessibilityFrame(screen.visibleFrame, mainHeight: mainHeight)
+            return WindowDesktop(key: Screen.key(for: id), usable: frame)
+        }.sorted { $0.key < $1.key }
+    }
+
+    func changed(_ screens: [Screen]) {
+        let current = screens.filter { $0.active && $0.mirroredBy == 0 }.map(\.key).sorted()
+        if Self.desktops() != undoDesktops { forgetUndo() }
+        guard current != topology else { return }
+        topology = current
+        generation = UUID()
+        scheduled?.cancel()
+        guard let item = snapshots.first(where: { $0.automatic && $0.signature == current }) else { return }
+        scheduled = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            // A display confirmation or a profile may still be in progress.
+            for _ in 0..<45 {
+                guard !Task.isCancelled, let self,
+                    self.snapshots.contains(where: { $0.automatic && $0.id == item.id })
+                else { return }
+                if !self.busy, self.mayRestore(), WindowDesktop.signature(Self.desktops()) == current {
+                    self.restore(item)
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
+    }
+
+    private func persist(_ list: [WindowSnapshot]) {
+        do {
+            let data = try PropertyListEncoder().encode(list)
+            UserDefaults.standard.set(data, forKey: Self.key)
+            snapshots = list
+        } catch { message = error.localizedDescription }
+    }
+
+    func remove(_ item: WindowSnapshot) {
+        guard !busy else { return }
+        persist(snapshots.filter { $0.id != item.id })
+    }
+
+    func automatic(_ item: WindowSnapshot, enabled: Bool) {
+        guard !busy else { return }
+        persist(WindowSnapshot.settingAutomatic(item.id, enabled: enabled, in: snapshots))
+    }
+
+    private func forgetUndo() {
+        previous.removeAll()
+        undoDesktops.removeAll()
+        canUndo = false
+    }
+
+    private func permitted() -> Bool {
+        guard !busy, mayRestore() else { return false }
+        guard AXIsProcessTrusted() else {
+            message = "Включите универсальный доступ для LumaDeck в настройках macOS."
+            return false
+        }
+        return true
+    }
+
+    private func collect(
+        salt: UUID, apps: Set<String>? = nil,
+        perform: @escaping ([ActiveWindow], [WindowDesktop]) async -> Void
+    ) {
+        guard permitted() else { return }
+        let desktops = Self.desktops()
+        guard WindowDesktop.signature(desktops) != nil else {
+            message = "Не удалось различить подключённые экраны."
+            return
+        }
+        let tasks: [WindowOwner] = NSWorkspace.shared.runningApplications.compactMap { app in
+            guard app.activationPolicy == .regular, !app.isTerminated, !app.isHidden,
+                app.processIdentifier != getpid(), let bundle = app.bundleIdentifier,
+                apps?.contains(bundle) ?? true
+            else { return nil }
+            return WindowOwner(id: app.processIdentifier, bundle: bundle)
+        }
+        let token = generation
+        busy = true
+        message = "Проверяю доступные окна…"
+        Task {
+            defer { busy = false }
+            let windows = await Task.detached(priority: .userInitiated) {
+                WindowAccess.collect(tasks, salt: salt)
+            }.value
+            guard generation == token, Self.desktops() == desktops, mayRestore(), AXIsProcessTrusted() else {
+                message = "Экраны или права доступа изменились. Повторите операцию."
+                return
+            }
+            await perform(windows, desktops)
+        }
+    }
+
+    func save(_ name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...64).contains(name.count) else { message = "Введите название до 64 символов."; return }
+        guard !snapshots.contains(where: { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }) else {
+            message = "Выберите другое название для снимка."
+            return
+        }
+        let salt = UUID()
+        collect(salt: salt) { [weak self] live, desktops in
+            guard let self else { return }
+            guard let snapshot = WindowSnapshot(id: salt, name: name, desktops: desktops, windows: live.map(\.model))
+            else {
+                self.message = "Не найдено доступных окон. Откройте обычное окно приложения."
+                return
+            }
+            self.message = "Сохранено окон — \(snapshot.count)."
+            self.persist(self.snapshots + [snapshot])
+        }
+    }
+
+    func restore(_ item: WindowSnapshot) {
+        guard WindowDesktop.signature(Self.desktops()) == item.signature else {
+            message = "Подключите те же экраны, на которых сохранён снимок."
+            return
+        }
+        collect(salt: item.id, apps: item.applications) { [weak self] live, desktops in
+            guard let self else { return }
+            let moves = item.plan(desktops: desktops, windows: live.map(\.model))
+            let requests = moves.map {
+                MovedWindow(handle: live[$0.index].handle, before: live[$0.index].frame, after: $0.destination)
+            }
+            let result = await self.apply(requests, desktops: desktops)
+            self.forgetUndo()
+            if !result.reversedMoves.isEmpty, Self.desktops() == desktops {
+                self.previous = result.reversedMoves
+                self.undoDesktops = desktops
+                self.canUndo = true
+            }
+            self.message =
+                "Восстановлено окон — \(result.matched) из \(item.count)."
+                + (result.matched == item.count ? "" : " Другие окна недоступны, не распознаны или ограничили размер.")
+        }
+    }
+
+    func undo() {
+        guard permitted(), canUndo, Self.desktops() == undoDesktops else { forgetUndo(); return }
+        let requests = previous, desktops = undoDesktops
+        forgetUndo()
+        busy = true
+        Task {
+            defer { busy = false }
+            let result = await apply(requests, desktops: desktops)
+            message = "Возвращено окон — \(result.matched) из \(requests.count). Окна, перемещённые вручную, пропущены."
+        }
+    }
+
+    private func apply(_ moves: [MovedWindow], desktops: [WindowDesktop]) async -> WindowResult {
+        let token = generation
+        var result = WindowResult()
+        for request in moves {
+            guard generation == token, mayRestore(), AXIsProcessTrusted(), Self.desktops() == desktops else { break }
+            let receipt = await Task.detached(priority: .userInitiated) {
+                WindowAccess.apply(request)
+            }.value
+            if receipt.matched { result.matched += 1 }
+            if let undo = receipt.undo { result.reversedMoves.append(undo) }
+        }
+        return result
+    }
+}
+
+private struct WindowOwner: Sendable {
+    let id: pid_t
+    let bundle: String
+}
+
+private struct ActiveWindow: @unchecked Sendable {
+    let handle: AXUIElement
+    let frame: CGRect
+    let model: ObservedWindow
+}
+
+private struct MovedWindow: @unchecked Sendable {
+    let handle: AXUIElement
+    let before: CGRect
+    let after: CGRect
+}
+
+private struct WindowResult {
+    var matched = 0
+    var reversedMoves: [MovedWindow] = []
+}
+
+/// AX calls may block on a busy application. Consume handles sequentially on
+/// worker tasks. The main actor checks the current desktop before each move.
+private enum WindowAccess {
+    private static func attribute(_ window: AXUIElement, _ name: String) -> CFTypeRef? {
+        var result: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(window, name as CFString, &result) == .success else { return nil }
+        return result
+    }
+
+    private static func editable(_ window: AXUIElement) -> Bool {
+        var writable = DarwinBoolean(false)
+        return attribute(window, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole
+            && attribute(window, kAXMinimizedAttribute) as? Bool == false
+            && attribute(window, "AXFullScreen") as? Bool != true
+            && AXUIElementIsAttributeSettable(window, kAXPositionAttribute as CFString, &writable) == .success
+            && writable.boolValue
+    }
+
+    private static func frame(_ window: AXUIElement) -> CGRect? {
+        var point = CGPoint.zero
+        var size = CGSize.zero
+        guard let p = attribute(window, kAXPositionAttribute), CFGetTypeID(p) == AXValueGetTypeID(),
+            AXValueGetValue(p as! AXValue, .cgPoint, &point),
+            let s = attribute(window, kAXSizeAttribute), CFGetTypeID(s) == AXValueGetTypeID(),
+            AXValueGetValue(s as! AXValue, .cgSize, &size), size.width > 0, size.height > 0
+        else { return nil }
+        return CGRect(origin: point, size: size)
+    }
+
+    static func collect(_ apps: [WindowOwner], salt: UUID) -> [ActiveWindow] {
+        var result: [ActiveWindow] = []
+        for app in apps {
+            guard AXIsProcessTrusted() else { return [] }
+            let client = AXUIElementCreateApplication(app.id)
+            AXUIElementSetMessagingTimeout(client, 0.18)
+            guard let windows = attribute(client, kAXWindowsAttribute) as? [AXUIElement] else { continue }
+            for window in windows {
+                AXUIElementSetMessagingTimeout(window, 0.18)
+                guard editable(window), let rect = frame(window) else { continue }
+                let identity = ObservedWindow(
+                    bundleID: app.bundle,
+                    identifier: attribute(window, kAXIdentifierAttribute) as? String,
+                    title: attribute(window, kAXTitleAttribute) as? String, salt: salt, frame: rect)
+                result.append(ActiveWindow(handle: window, frame: rect, model: identity))
+            }
+        }
+        return result
+    }
+
+    private static func close(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) <= 1 && abs(a.minY - b.minY) <= 1 && abs(a.width - b.width) <= 1
+            && abs(a.height - b.height) <= 1
+    }
+
+    private static func write(_ value: CGRect, to window: AXUIElement) {
+        var point = value.origin, size = value.size
+        guard let position = AXValueCreate(.cgPoint, &point), let dimension = AXValueCreate(.cgSize, &size) else {
+            return
+        }
+        guard AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, position) == .success else {
+            return
+        }
+        var resize = DarwinBoolean(false)
+        if AXUIElementIsAttributeSettable(window, kAXSizeAttribute as CFString, &resize) == .success, resize.boolValue {
+            if AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, dimension) == .success {
+                // AppKit sometimes corrects the position after changing size.
+                AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, position)
+            }
+        }
+    }
+
+    static func apply(_ move: MovedWindow) -> (matched: Bool, undo: MovedWindow?) {
+        guard editable(move.handle), let original = frame(move.handle), close(move.before, original) else {
+            return (false, nil)
+        }
+        if close(original, move.after) { return (true, nil) }
+        write(move.after, to: move.handle)
+        guard let final = frame(move.handle) else { return (false, nil) }
+        let reverse = close(original, final) ? nil : MovedWindow(handle: move.handle, before: final, after: original)
+        return (close(final, move.after), reverse)
+    }
+}
+
+struct WindowRecallView: View {
+    @EnvironmentObject var deck: Deck
+    var body: some View {
+        WindowRecallPanel(recall: deck.windows, screens: deck.available.map(\.key).sorted()).disabled(deck.locked)
+    }
+}
+
+private struct WindowRecallPanel: View {
+    @ObservedObject var recall: WindowRecall
+    let screens: [String]
+    @State private var name = ""
+    @State private var deleting: WindowSnapshot?
+    @State private var trusted = AXIsProcessTrusted()
+
+    var body: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 10) {
+                Label("Окна приложений", systemImage: "macwindow.on.rectangle").font(.headline)
+                Text(
+                    "Снимок сохраняет размеры и положение открытых окон для текущего набора экранов. Для возврата по подключению включите «Авто» у одного снимка."
+                )
+                .font(.caption).foregroundStyle(.secondary)
+                if !trusted {
+                    Text(
+                        "Для чтения и перемещения окон разрешите LumaDeck универсальный доступ. Заголовки окон сохраняются только в виде хешей."
+                    )
+                    .font(.caption).foregroundStyle(.secondary)
+                    Button("Открыть универсальный доступ…") {
+                        if let url = URL(
+                            string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+                        {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                }
+                HStack {
+                    TextField("Название снимка", text: $name).textFieldStyle(.roundedBorder)
+                    Button("Сохранить окна") { recall.save(name) }
+                        .disabled(!trusted || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                ForEach(recall.snapshots) { item in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.name).lineLimit(1).fontWeight(.medium)
+                            Text(
+                                "Окон — \(item.count) · Экранов — \(item.signature.count)"
+                                    + (screens == item.signature ? "" : " · Другой набор")
+                            )
+                            .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Toggle(
+                            "Авто", isOn: Binding(get: { item.automatic }, set: { recall.automatic(item, enabled: $0) })
+                        )
+                        .toggleStyle(.checkbox).disabled(!trusted && !item.automatic)
+                        Button("Вернуть") { recall.restore(item) }.disabled(!trusted || item.signature != screens)
+                        Button {
+                            deleting = item
+                        } label: {
+                            Image(systemName: "trash")
+                        }.help("Удалить снимок")
+                    }
+                }
+                if let message = recall.message {
+                    HStack {
+                        if recall.busy { ProgressView().controlSize(.small) }
+                        Text(message).font(.caption)
+                        if recall.canUndo { Button("Отменить перенос") { recall.undo() }.disabled(!trusted) }
+                    }
+                }
+            }.padding(9).frame(maxWidth: .infinity, alignment: .leading).disabled(recall.busy)
+        }
+        .onAppear { trusted = AXIsProcessTrusted() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            trusted = AXIsProcessTrusted()
+        }
+        .alert(
+            "Удалить снимок окон?",
+            isPresented: Binding(
+                get: { deleting != nil },
+                set: { if !$0 { deleting = nil } }), presenting: deleting
+        ) { item in
+            Button("Удалить", role: .destructive) { recall.remove(item) }
+            Button("Отмена", role: .cancel) {}
+        } message: { item in
+            Text(item.name)
+        }
+    }
+}

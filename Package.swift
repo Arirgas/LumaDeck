@@ -34,6 +34,8 @@ let package = Package(
                 .linkedFramework("CoreGraphics"), .linkedFramework("Foundation"),
             ]),
         .target(name: "StudioKit", dependencies: ["VirtualBridge"]),
+        .testTarget(
+            name: "BenchTests", dependencies: ["DeckCore", "DeviceKit", "LightKit", "SignalBridge", "MonitorKit"]),
         .testTarget(name: "DeckCoreTests", dependencies: ["DeckCore"]),
         .testTarget(name: "MonitorKitTests", dependencies: ["MonitorKit"]),
         .testTarget(name: "StudioKitTests", dependencies: ["StudioKit"]),

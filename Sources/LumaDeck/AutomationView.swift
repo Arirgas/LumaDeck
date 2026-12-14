@@ -7,6 +7,8 @@ struct DisplayGroup: Codable, Identifiable {
     var members: Set<String>
     var enabled = true
     var matchScale = false
+    var matchRate: Bool?
+    var matchResolution: Bool?
     var syncNits = false
 }
 
@@ -72,6 +74,10 @@ struct GroupEditor: View {
             }
             Toggle("Сопоставлять яркость в нитах", isOn: $draft.syncNits)
             Toggle("Подбирать одинаковый масштаб", isOn: $draft.matchScale)
+            Toggle(
+                "Совпадение разрешения в точках",
+                isOn: .init(get: { draft.matchResolution == true }, set: { draft.matchResolution = $0 }))
+            Toggle("Совпадение частоты", isOn: .init(get: { draft.matchRate == true }, set: { draft.matchRate = $0 }))
             HStack {
                 Button("Сохранить группу") {
                     var list = deck.preferences.extraGroups ?? []
@@ -136,6 +142,7 @@ struct AutomationView: View {
             Text("При смене расположения, подключений или режима у вас будет 15 секунд на подтверждение.")
                 .foregroundStyle(.secondary).font(.caption)
         }
+        if let s = deck.current { AccessoryEditor(screen: s).id(s.key) }
         if let s = deck.current, s.hdr >= 0 { ICCEditor(screen: s).id(s.key) }
         Surface {
             Label("Управление из других программ", systemImage: "terminal").font(.headline)

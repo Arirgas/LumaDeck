@@ -37,3 +37,11 @@ OSStatus LDAudioStart(LDAudioEngine * _Nonnull engine, AudioDeviceID output);
 void LDAudioCancelStart(LDAudioEngine * _Nonnull engine);
 OSStatus LDAudioCheck(LDAudioEngine * _Nonnull engine);
 float LDAudioPeak(LDAudioEngine * _Nonnull engine);
+
+// A single control-thread producer and a single real-time consumer.
+typedef struct {
+    float gainDB, leftDB, rightDB, width, bass, loudness;
+    float highPass, lowPass, thresholdDB, ratio, attackMS, releaseMS, gateDB;
+    bool swap, invertLeft, invertRight, softClip;
+} LDProcessing;
+void LDAudioTune(LDAudioEngine * _Nonnull engine, LDProcessing processing, const float * _Nonnull bands, uint32_t count);

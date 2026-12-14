@@ -162,6 +162,8 @@ struct Overview: View {
             }
             ModeSelectors(screen: screen)
         }
+        AccessoryControls(screen: screen, hub: deck.integrations)
+        ScreenExtras(screen: screen)
         if let name = screen.activePreset {
             HStack {
                 Label(name, systemImage: "display").foregroundStyle(.secondary).lineLimit(1)
@@ -222,6 +224,7 @@ struct QuickPanel: View {
                     Levels(screen: screen, compact: true)
                     Divider()
                     ModeSelectors(screen: screen, compact: true)
+                    FavoriteProfiles(screen: screen, compact: true)
                 } else {
                     Button("Управление подключением") { deck.open(.layout) }
                 }
@@ -287,6 +290,7 @@ struct ColorControls: View {
                     }
                 }.tint(nil).frame(width: 310)
             }
+            FavoriteProfiles(screen: screen)
             if screen.hdr >= 0 {
                 Toggle(
                     "Расширенный диапазон HDR",
@@ -300,7 +304,8 @@ struct ColorControls: View {
             adjust: { value, path in
                 deck.adjust(value, path, screen)
             }, adjustNits: { level in deck.adjustNits(level, screen) },
-            changePreset: { deck.changePreset(screen, index: $0) })
+            changePreset: { deck.changePreset(screen, index: $0) },
+            filterTargets: { deck.targets(screen, reportConflict: false).filter(\.isCurrent).map(\.id) })
     }
 }
 
