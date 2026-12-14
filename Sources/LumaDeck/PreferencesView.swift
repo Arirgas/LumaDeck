@@ -70,6 +70,7 @@ struct ProfilesView: View {
                 Button("Удалить", role: .destructive) {
                     if deck.preferences.onConnection == profile.id { deck.preferences.onConnection = nil }
                     deck.preferences.profiles.removeAll { $0.id == profile.id }
+                    deck.removeReferences(to: profile.id)
                 }
             } message: { profile in
                 Text("Профиль «\(profile.name)» будет удалён с этого Mac.")
@@ -77,8 +78,12 @@ struct ProfilesView: View {
         }
         Surface {
             Toggle("Синхронизация экранов", isOn: $deck.preferences.sync).toggleStyle(.switch).font(.headline)
+            Toggle("Следовать за изменениями подсветки MacBook", isOn: deck.flag(\.followBuiltIn))
+                .onChange(of: deck.preferences.followBuiltIn) { _, _ in deck.startFollowing() }
+            Toggle("Сопоставлять яркость в нитах", isOn: deck.flag(\.syncNits))
+            Toggle("Сопоставлять физический размер интерфейса", isOn: deck.flag(\.matchScale))
             Text(
-                "Регулировки света и цвета в LumaDeck будут меняться вместе для отмеченных экранов. Яркость синхронизируется в процентах."
+                "Если дисплей не передаёт яркость в нитах, используются проценты. Масштаб подбирается по размеру экрана в миллиметрах."
             )
             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             ForEach(deck.available) { screen in
@@ -95,6 +100,7 @@ struct ProfilesView: View {
                         }))
             }
         }
+        GroupEditor()
     }
 
     private func save() { deck.save(name); name = "" }
@@ -126,14 +132,11 @@ struct PreferencesView: View {
                 Button("Разрешить в системных настройках") { SMAppService.openSystemSettingsLoginItems() }
             }
             Divider()
+            Toggle("Увеличить элементы управления", isOn: deck.flag(\.largeControls)).toggleStyle(.switch)
+            Toggle("Показывать изменения в строке меню", isOn: deck.flag(\.menuFeedback)).toggleStyle(.switch)
             Toggle("Глобальные сочетания клавиш", isOn: $deck.preferences.shortcuts).toggleStyle(.switch)
                 .onChange(of: deck.preferences.shortcuts) { _, _ in deck.registerKeys() }
-            VStack(spacing: 9) {
-                shortcut("Показать или скрыть окно", "⌃  ⌥  L")
-                shortcut("Яркость выбранного дисплея", "⌃  ⌥  ↑ / ↓")
-                shortcut("Предыдущий или следующий избранный режим", "⌃  ⌥  ← / →")
-                shortcut("Сбросить эффекты на всех экранах", "⌃  ⌥  0")
-            }.foregroundStyle(.secondary)
+            KeyEditor()
         }
         Surface {
             Toggle("Температура по расписанию", isOn: $deck.preferences.autoLight).font(.headline).toggleStyle(.switch)
@@ -151,7 +154,7 @@ struct PreferencesView: View {
             HStack {
                 Brand()
                 Spacer()
-                Text("0.1.0  ·  MIT").foregroundStyle(.secondary)
+                Text("0.2.0  ·  MIT").foregroundStyle(.secondary)
             }
             Text(
                 "LumaDeck работает локально. Для трансляции требуется доступ к записи экрана. Виртуальные дисплеи, усиление XDR, DDC и часть режимов зависят от оборудования и версии macOS."
@@ -166,14 +169,6 @@ struct PreferencesView: View {
                 Spacer()
                 Button("Завершить LumaDeck") { deck.quit() }
             }
-        }
-    }
-    private func shortcut(_ label: String, _ key: String) -> some View {
-        HStack {
-            Text(label)
-            Spacer()
-            Text(key).monospaced().padding(.horizontal, 7).padding(.vertical, 3)
-                .background(.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 5))
         }
     }
     private func period(_ title: String, _ hour: Binding<Int>, _ temp: Binding<Double>) -> some View {

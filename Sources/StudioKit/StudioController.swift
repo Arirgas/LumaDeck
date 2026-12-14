@@ -1,18 +1,18 @@
 import AppKit
 import Combine
 import ScreenCaptureKit
-import UniformTypeIdentifiers
 import VirtualBridge
 
 struct VirtualPanel: Identifiable {
     let name: String
-    let mode: VirtualMode
+    let configuration: VirtualConfiguration
     let id: CGDirectDisplayID
 }
 
 struct ScreenTarget: Identifiable {
     let id: CGDirectDisplayID
     let name: String
+    let edr: Bool
 }
 
 private extension NSScreen {
@@ -23,33 +23,30 @@ private extension NSScreen {
 
 @MainActor
 public final class StudioController: NSObject, ObservableObject {
-    enum Phase { case idle, picking, starting, running }
+    @Published public private(set) var savedDisplays: [VirtualConfiguration]
     @Published private(set) var panels: [VirtualPanel] = []
     @Published private(set) var targets: [ScreenTarget] = []
-    @Published private(set) var phase: Phase = .idle
+    @Published private(set) var sessions: [CaptureSession] = []
+    @Published private(set) var pending: CaptureRequest?
     @Published private(set) var permissionDenied = false
-    @Published private(set) var readingLUT = false
     @Published var previewError: String?
     @Published var targetID: CGDirectDisplayID = 0
-    @Published var chooseWindow = false
+    @Published var captureKind = CaptureKind.display
     @Published var showCursor = true
+    @Published var captureHDR = false
     @Published var fps = 30
-    @Published var effects = VideoEffects() {
-        didSet { panel?.updateEffects(effects) }
-    }
+    @Published var effects = VideoEffects()
 
-    // A view can outlive a removed row. Keep the CoreGraphics tokens here
-    // so the display disconnects immediately even during SwiftUI transitions.
+    // Keep ownership out of SwiftUI so removing a row disconnects it
+    // immediately even if the view remains alive during an animation.
     private var registrations: [CGDirectDisplayID: LDVirtualPanel] = [:]
-    private var panel: PreviewPanel?
-    private var stream: SCStream?
-    private var receiver: FrameReceiver?
-    private(set) var sourceID: CGDirectDisplayID?
-    private var request = UUID()
+    private var starting: CaptureSession?
+    private var pickerRequest: UUID?
     private var observingPicker = false
-    private var nextNumber: UInt32 = 1
+    private var nextNumber = 1
 
     public override init() {
+        savedDisplays = VirtualCatalog.decode(UserDefaults.standard.data(forKey: VirtualCatalog.key))
         super.init()
         NotificationCenter.default.addObserver(
             self, selector: #selector(screenParametersDidChange(_:)),
@@ -57,32 +54,73 @@ public final class StudioController: NSObject, ObservableObject {
     }
 
     public var virtualDisplayIDs: [CGDirectDisplayID] { panels.map(\.id) }
-    public var isStreaming: Bool { phase == .running }
+    public var automaticDisplays: [VirtualConfiguration] { savedDisplays.filter(\.autoConnect) }
+    public var isStreaming: Bool { !sessions.isEmpty }
     var supportsVirtual: Bool { LDVirtualPanel.isSupported }
-    var busy: Bool { phase != .idle }
+    var supportsVirtualHDR: Bool { LDVirtualPanel.canRequestHDR }
+    var busy: Bool { pending != nil }
+    var occupied: Set<CGDirectDisplayID> { Set(sessions.map(\.request.targetID).filter { $0 != 0 }) }
+
+    public func isConnected(_ configuration: VirtualConfiguration) -> Bool {
+        panels.contains { $0.configuration.id == configuration.id }
+    }
+
+    func save(_ entry: VirtualConfiguration) throws {
+        try persist(VirtualCatalog.replacing(entry, in: savedDisplays))
+    }
+
+    func forget(_ entry: VirtualConfiguration) throws {
+        try persist(savedDisplays.filter { $0.id != entry.id })
+    }
+
+    private func persist(_ catalog: [VirtualConfiguration]) throws {
+        let data = try JSONEncoder().encode(catalog)
+        UserDefaults.standard.set(data, forKey: VirtualCatalog.key)
+        savedDisplays = catalog
+    }
 
     @discardableResult
     public func createVirtualDisplay(
         width: Int, height: Int, refresh: Double,
-        retina: Bool = true
+        retina: Bool = true, configuration: VirtualConfiguration? = nil
     ) throws -> CGDirectDisplayID {
-        let mode = try VirtualMode(
-            width: String(width), height: String(height),
-            refresh: String(refresh), retina: retina)
-        let number = nextNumber
-        nextNumber += 1
-        let name = "LumaDeck \(number)"
+        let setup =
+            configuration
+            ?? VirtualConfiguration(
+                width: width, height: height, refresh: refresh, retina: retina, hdr: false, name: "")
+        guard setup.width == width, setup.height == height, setup.refresh == refresh, setup.retina == retina else {
+            throw StudioError("Параметры экрана не совпадают с выбранным шаблоном.")
+        }
+        let mode = try setup.validatedMode()
+        guard !panels.contains(where: { $0.configuration.serial == setup.serial }) else {
+            throw StudioError("Виртуальный экран уже подключён.")
+        }
+        let name = setup.name.isEmpty ? "LumaDeck \(nextNumber)" : setup.name
         let display = try LDVirtualPanel(
             name: name, width: UInt32(mode.width), height: UInt32(mode.height),
-            refresh: mode.refresh, retina: mode.retina, serial: number)
+            refresh: mode.refresh, retina: mode.retina, hdr: setup.hdr, serial: setup.serial)
+        nextNumber += 1
         registrations[display.displayID] = display
-        panels.append(VirtualPanel(name: name, mode: mode, id: display.displayID))
+        panels.append(VirtualPanel(name: name, configuration: setup, id: display.displayID))
         return display.displayID
+    }
+
+    /// Called by the host inside its preview/rollback transaction.
+    public func validateVirtualDisplay(_ id: CGDirectDisplayID) throws {
+        guard let item = panels.first(where: { $0.id == id }), registrations[id] != nil else {
+            throw StudioError("Виртуальный экран уже отключён.")
+        }
+        guard item.configuration.hdr else { return }
+        guard let screen = NSScreen.screens.first(where: { $0.studioID == id }),
+            screen.maximumPotentialExtendedDynamicRangeColorComponentValue > 1
+        else {
+            throw StudioError("macOS не подтвердила HDR виртуального дисплея. Попробуйте создать обычный экран.")
+        }
     }
 
     public func removeVirtualDisplay(_ id: CGDirectDisplayID) {
         guard virtualDisplayIDs.contains(id) else { return }
-        if sourceID == id || targetID == id { stopPreview() }
+        stopCaptures(using: id)
         panels.removeAll { $0.id == id }
         registrations.removeValue(forKey: id)
     }
@@ -98,26 +136,30 @@ public final class StudioController: NSObject, ObservableObject {
     }
 
     func refreshScreens() {
-        let names = Dictionary(grouping: NSScreen.screens, by: \.localizedName)
-        targets = NSScreen.screens.compactMap { screen in
+        let screens = NSScreen.screens
+        let names = Dictionary(grouping: screens, by: \.localizedName)
+        targets = screens.compactMap { screen in
             guard let id = screen.studioID else { return nil }
             let name = screen.localizedName
             let suffix = (names[name]?.count ?? 0) > 1 ? " · \(id)" : ""
-            return ScreenTarget(id: id, name: name + suffix)
+            return ScreenTarget(
+                id: id, name: name + suffix,
+                edr: screen.maximumPotentialExtendedDynamicRangeColorComponentValue > 1)
         }
-        let target = NSScreen.screens.first { $0.studioID == targetID }
-        if targetID != 0 && target == nil {
-            if busy {
-                stopPreview()
-                previewError = "Экран для вывода отключён."
+        if targetID != 0, !targets.contains(where: { $0.id == targetID }) { targetID = 0 }
+        let requests = sessions.map(\.request) + [pending].compactMap { $0 }
+        for request in requests {
+            if let sourceID = request.sourceID, CGDisplayIsOnline(sourceID) == 0 {
+                stop(request.id)
+                previewError = "Источник отключён."
+            } else if request.targetID != 0 {
+                if let target = screens.first(where: { $0.studioID == request.targetID }) {
+                    sessions.first { $0.id == request.id }?.window.setFrame(target.frame, display: true)
+                } else {
+                    stop(request.id)
+                    previewError = "Экран для вывода отключён."
+                }
             }
-            targetID = 0
-        } else if let target {
-            panel?.setFrame(target.frame, display: true)
-        }
-        if let sourceID, CGDisplayIsOnline(sourceID) == 0 {
-            stopPreview()
-            previewError = "Источник отключён."
         }
     }
 
@@ -125,181 +167,179 @@ public final class StudioController: NSObject, ObservableObject {
         guard !busy else { return }
         previewError = nil
         permissionDenied = false
-        if chooseWindow {
-            phase = .picking
-            let picker = SCContentSharingPicker.shared
-            var config = SCContentSharingPickerConfiguration()
-            config.allowedPickerModes = [.singleWindow]
-            config.excludedBundleIDs = [Bundle.main.bundleIdentifier].compactMap { $0 }
-            config.excludedWindowIDs = NSApp.windows.map { $0.windowNumber }
-            config.allowsChangingSelectedContent = false
-            picker.defaultConfiguration = config
-            picker.maximumStreamCount = 1
+        do {
+            let request = try CaptureRequest(
+                kind: captureKind, display: displayID, target: targetID, occupied: occupied,
+                fps: fps, cursor: showCursor, hdr: captureHDR, effects: effects)
+            if request.hdr, !targets.contains(where: { $0.edr && (request.targetID == 0 || request.targetID == $0.id) })
+            {
+                throw StudioError("Для HDR выберите дисплей с поддержкой расширенного динамического диапазона.")
+            }
+            pending = request
+            if captureKind == .display {
+                startDisplay(displayID, request: request)
+            } else {
+                pick(request)
+            }
+        } catch { previewError = error.localizedDescription }
+    }
+
+    private func pick(_ request: CaptureRequest) {
+        pickerRequest = request.id
+        let picker = SCContentSharingPicker.shared
+        var config = SCContentSharingPickerConfiguration()
+        config.allowedPickerModes = request.kind.pickerModes
+        config.excludedBundleIDs = [Bundle.main.bundleIdentifier].compactMap { $0 }
+        config.excludedWindowIDs = NSApp.windows.map { $0.windowNumber }.filter { $0 > 0 }
+        config.allowsChangingSelectedContent = false
+        picker.defaultConfiguration = config
+        picker.maximumStreamCount = nil
+        if !observingPicker {
             picker.add(self)
             observingPicker = true
             picker.isActive = true
-            picker.present(using: .window)
-        } else {
-            guard displayID != targetID else {
-                previewError = "Выберите для вывода другой дисплей или плавающее окно."
-                return
-            }
-            guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
-                permissionDenied = true
-                previewError =
-                    "Разрешите LumaDeck запись экрана в настройках конфиденциальности. Затем перезапустите приложение."
-                return
-            }
-            sourceID = displayID
-            phase = .starting
-            let token = request
-            Task {
-                do {
-                    let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-                    guard token == request else { return }
-                    guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
-                        throw StudioError("Выбранный экран недоступен для захвата.")
-                    }
-                    let ownApp = content.applications.filter {
-                        $0.processID == ProcessInfo.processInfo.processIdentifier
-                    }
-                    guard !ownApp.isEmpty else {
-                        throw StudioError("Не удалось исключить окна LumaDeck из трансляции.")
-                    }
-                    let filter = SCContentFilter(display: display, excludingApplications: ownApp, exceptingWindows: [])
-                    await launch(filter: filter, token: token)
-                } catch {
-                    fail(error, token: token)
+        }
+        if request.kind == .apps { picker.present(using: .application) } else { picker.present(using: .window) }
+    }
+
+    private func startDisplay(_ displayID: CGDirectDisplayID, request: CaptureRequest) {
+        guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
+            cancelPending()
+            permissionDenied = true
+            previewError =
+                "Разрешите LumaDeck запись экрана в настройках конфиденциальности. Затем перезапустите приложение."
+            return
+        }
+        Task {
+            do {
+                let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+                guard pending?.id == request.id else { return }
+                guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
+                    throw StudioError("Выбранный экран недоступен для захвата.")
                 }
-            }
+                let ownApp = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
+                guard !ownApp.isEmpty else { throw StudioError("Не удалось исключить окна LumaDeck из трансляции.") }
+                let filter = SCContentFilter(display: display, excludingApplications: ownApp, exceptingWindows: [])
+                await launch(filter: filter, request: request)
+            } catch { fail(error, id: request.id) }
         }
     }
 
-    private func launch(filter: SCContentFilter, token: UUID) async {
-        guard token == request else { return }
+    private func launch(filter: SCContentFilter, request: CaptureRequest) async {
+        guard pending?.id == request.id else { return }
         do {
-            let target = NSScreen.screens.first(where: { $0.studioID == targetID })
-            if targetID != 0 && target == nil {
+            let target = NSScreen.screens.first(where: { $0.studioID == request.targetID })
+            if request.targetID != 0 && target == nil {
                 throw StudioError("Выберите доступный экран для вывода.")
             }
-            let size = try VideoSize(
-                source: filter.contentRect.size, pixelScale: CGFloat(filter.pointPixelScale),
-                fullScreen: target != nil)
-            let config = SCStreamConfiguration()
-            config.width = size.width
-            config.height = size.height
-            config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
-            config.queueDepth = 3
-            config.showsCursor = showCursor
-            config.pixelFormat = kCVPixelFormatType_32BGRA
-            config.preservesAspectRatio = true
-            config.scalesToFit = true
-            config.ignoreShadowsSingleWindow = true
-            config.capturesAudio = false
-
-            let window = try PreviewPanel(size: size, target: target)
-            window.delegate = self
-            window.updateEffects(effects)
-            let handler = FrameReceiver(
-                frame: { [weak window] buffer in
-                    window?.canvas.frameBuffer = buffer
-                },
+            var title = targets.first { $0.id == request.sourceID }?.name ?? request.kind.rawValue
+            if #available(macOS 15.2, *), request.kind != .display {
+                let pid = ProcessInfo.processInfo.processIdentifier
+                guard !filter.includedApplications.contains(where: { $0.processID == pid }),
+                    !filter.includedWindows.contains(where: { $0.owningApplication?.processID == pid })
+                else {
+                    throw StudioError("Для показа выберите окна другого приложения.")
+                }
+                let apps = Set(
+                    filter.includedWindows.compactMap { $0.owningApplication?.applicationName }
+                        + filter.includedApplications.map(\.applicationName)
+                ).sorted()
+                if !apps.isEmpty { title = apps.prefix(3).joined(separator: ", ") }
+            }
+            let live = try CaptureSession(
+                request: request, filter: filter, target: target, title: title,
+                offset: sessions.count,
                 onFailure: { [weak self] error in
-                    self?.fail(error, token: token)
+                    self?.fail(error, id: request.id)
                 })
-            let live = SCStream(filter: filter, configuration: config, delegate: handler)
-            try live.addStreamOutput(
-                handler, type: .screen,
-                sampleHandlerQueue: DispatchQueue(
-                    label: "LumaDeck.video", qos: .userInteractive))
-            panel = window
-            receiver = handler
-            stream = live
-            try await live.startCapture()
-            guard token == request else {
-                try? await live.stopCapture()
+            live.window.delegate = self
+            starting = live
+            try await live.stream.startCapture()
+            guard pending?.id == request.id else {
+                try? await live.stream.stopCapture()
                 return
             }
-            window.makeKeyAndOrderFront(nil)
-            phase = .running
-        } catch {
-            fail(error, token: token)
-        }
+            sessions.append(live)
+            starting = nil
+            pending = nil
+            targetID = 0
+            live.window.makeKeyAndOrderFront(nil)
+        } catch { fail(error, id: request.id) }
     }
 
-    private func fail(_ error: Error, token: UUID) {
-        guard token == request else { return }
-        stopPreview()
+    private func fail(_ error: Error, id: UUID) {
+        guard pending?.id == id || sessions.contains(where: { $0.id == id }) else { return }
+        stop(id)
         previewError = error.localizedDescription
     }
 
-    public func stopPreview() {
-        request = UUID()
-        sourceID = nil
-        if observingPicker {
+    private func stopCaptures(using id: CGDirectDisplayID) {
+        if pending?.sourceID == id || pending?.targetID == id { cancelPending() }
+        for session in sessions where session.request.sourceID == id || session.request.targetID == id {
+            stop(session.id)
+        }
+    }
+
+    func cancelPending() {
+        if let pending { stop(pending.id) }
+    }
+
+    func stop(_ id: UUID, windowIsClosing: Bool = false) {
+        if pending?.id == id {
+            let cancelled = starting
+            pending = nil
+            starting = nil
+            pickerRequest = nil
+            cancelled?.close(windowIsClosing: windowIsClosing)
+        }
+        if let index = sessions.firstIndex(where: { $0.id == id }) {
+            sessions.remove(at: index).close(windowIsClosing: windowIsClosing)
+        }
+        if observingPicker && (pending?.kind ?? .display) == .display
+            && sessions.allSatisfy({ $0.request.kind == .display })
+        {
             let picker = SCContentSharingPicker.shared
             picker.remove(self)
             picker.isActive = false
             observingPicker = false
         }
-        panel?.delegate = nil
-        panel?.close()
-        panel = nil
-        let stopped = stream
-        stream = nil
-        receiver = nil
-        phase = .idle
-        if let stopped { Task { try? await stopped.stopCapture() } }
     }
 
-    func importLUT() {
-        let picker = NSOpenPanel()
-        picker.allowsMultipleSelection = false
-        picker.allowedContentTypes = [UTType(filenameExtension: "cube") ?? .plainText]
-        picker.prompt = "Применить"
-        guard picker.runModal() == .OK, let url = picker.url else { return }
-        readingLUT = true
-        previewError = nil
-        Task {
-            defer { readingLUT = false }
-            do {
-                effects.lut = try await Task.detached(priority: .userInitiated) { try CubeLUT(url: url) }.value
-            } catch {
-                previewError = error.localizedDescription
-            }
-        }
+    public func stopPreview() {
+        cancelPending()
+        for id in sessions.map(\.id) { stop(id) }
     }
 }
 
 extension StudioController: NSWindowDelegate {
     public func windowWillClose(_ notification: Notification) {
-        guard let window = notification.object as? NSWindow, panel === window else { return }
-        panel = nil
-        stopPreview()
+        guard let window = notification.object as? NSWindow,
+            let session = sessions.first(where: { $0.window === window })
+        else { return }
+        stop(session.id, windowIsClosing: true)
     }
 }
 
 extension StudioController: SCContentSharingPickerObserver {
     nonisolated public func contentSharingPicker(_ picker: SCContentSharingPicker, didCancelFor stream: SCStream?) {
         Task { @MainActor in
-            if phase == .picking { stopPreview() }
+            if pickerRequest != nil && stream == nil { cancelPending() }
         }
     }
 
     nonisolated public func contentSharingPickerStartDidFailWithError(_ error: Error) {
         Task { @MainActor in
-            if phase == .picking { fail(error, token: request) }
+            if let id = pickerRequest { fail(error, id: id) }
         }
     }
 
     nonisolated public func contentSharingPicker(
-        _ picker: SCContentSharingPicker, didUpdateWith filter: SCContentFilter,
-        for stream: SCStream?
+        _ picker: SCContentSharingPicker, didUpdateWith filter: SCContentFilter, for stream: SCStream?
     ) {
         Task { @MainActor in
-            guard phase == .picking else { return }
-            phase = .starting
-            await launch(filter: filter, token: request)
+            guard let request = pending, pickerRequest == request.id, stream == nil else { return }
+            pickerRequest = nil
+            await launch(filter: filter, request: request)
         }
     }
 }

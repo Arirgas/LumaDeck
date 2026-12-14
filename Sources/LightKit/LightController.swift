@@ -156,6 +156,7 @@ private final class ScreenLight {
 @MainActor
 public final class LightController: ObservableObject {
     @Published private var lights: [CGDirectDisplayID: ScreenLight] = [:]
+    let desktopProfiles = DesktopProfiles()
     private var timer: AnyCancellable?
     private var observers: Set<AnyCancellable> = []
     private lazy var metalAvailable = MTLCreateSystemDefaultDevice() != nil
@@ -179,6 +180,7 @@ public final class LightController: ObservableObject {
         let current = Set(screens.compactMap(\.lightDisplayID))
         var changed = false
         for id in Set(lights.keys).subtracting(current) {
+            desktopProfiles.restore(id)
             lights.removeValue(forKey: id)?.reset()
             changed = true
         }
@@ -199,6 +201,7 @@ public final class LightController: ObservableObject {
         if changed { objectWillChange.send() }
     }
 
+    public func hasTemporaryProfile(_ id: CGDirectDisplayID) -> Bool { desktopProfiles.sessions[id] != nil }
     public func hasHardware(_ id: CGDirectDisplayID) -> Bool { lights[id]?.hasHardware ?? false }
     public func brightness(_ id: CGDirectDisplayID) -> Double { settings(id).brightness }
     public func settings(_ id: CGDirectDisplayID) -> LightSettings { lights[id]?.settings ?? LightSettings() }
@@ -225,6 +228,9 @@ public final class LightController: ObservableObject {
     public func apply(_ value: LightSettings, for id: CGDirectDisplayID) {
         guard let screen = NSScreen.forLight(id) else { return }
         if lights[id] == nil { refresh() }
+        if value.hasColor || value.boost > 1 {
+            guard desktopProfiles.restore(id) else { return }
+        }
         objectWillChange.send()
         lights[id]?.apply(value, on: screen, allowBoost: value.boost <= 1 || supportsBoost(id))
         updateTimer()
@@ -233,6 +239,7 @@ public final class LightController: ObservableObject {
     /// Clear the overlay, boost and color changes. Leave explicit panel settings alone.
     public func reset(_ id: CGDirectDisplayID) {
         objectWillChange.send()
+        desktopProfiles.restore(id)
         lights[id]?.reset()
         updateTimer()
     }
@@ -240,10 +247,12 @@ public final class LightController: ObservableObject {
     public func restoreAll() {
         timer = nil
         objectWillChange.send()
+        desktopProfiles.restoreAll()
         for light in lights.values { light.reset() }
     }
 
     private func suspendEffects() {
+        desktopProfiles.restoreAll()
         for (id, light) in lights where light.settings.boost > 1 || light.settings.hasColor {
             reset(id)
         }

@@ -1,6 +1,7 @@
 import SwiftUI
 import DeckCore
 import LightKit
+import DeviceKit
 
 struct Levels: View {
     @EnvironmentObject var deck: Deck
@@ -115,6 +116,25 @@ struct Overview: View {
 
     var body: some View {
         ScreenHero(screen: screen)
+        if !screen.builtin && !deck.studio.virtualDisplayIDs.contains(screen.id) {
+            HStack(spacing: 10) {
+                Button {
+                    deck.page = .remote
+                } label: {
+                    Label("Пульт ТВ", systemImage: "tv")
+                }.glassAction()
+                Button {
+                    deck.page = .sound
+                } label: {
+                    Label("Звук", systemImage: "speaker.wave.2")
+                }.glassAction()
+                Spacer()
+                if screen.hdr >= 0 {
+                    Toggle("HDR", isOn: .init(get: { screen.hdr == 1 }, set: { deck.changeHDR(screen, to: $0) }))
+                        .toggleStyle(.switch)
+                }
+            }
+        }
         Surface {
             HStack {
                 Text("Свет и цвет").font(.headline)
@@ -184,6 +204,18 @@ struct QuickPanel: View {
                         ForEach(deck.screens) { item in Button(item.name) { deck.selected = item.id } }
                     }.menuStyle(.borderlessButton).tint(nil).lineLimit(1)
                     Spacer()
+                    if !screen.builtin {
+                        Button {
+                            deck.open(.remote)
+                        } label: {
+                            Image(systemName: "tv")
+                        }.help("Пульт ТВ").glassAction()
+                        Button {
+                            deck.open(.sound)
+                        } label: {
+                            Image(systemName: "speaker.wave.2")
+                        }.help("Звук").glassAction()
+                    }
                     if screen.current?.size.isHiDPI == true { Text("HiDPI").foregroundStyle(.secondary).font(.caption) }
                 }
                 if screen.active && screen.mirroredBy == 0 {
@@ -194,6 +226,7 @@ struct QuickPanel: View {
                     Button("Управление подключением") { deck.open(.layout) }
                 }
             }
+            QuickMixer(mixer: deck.mixer)
             if deck.studio.isStreaming {
                 Divider()
                 HStack {
@@ -266,6 +299,25 @@ struct ColorControls: View {
             controller: deck.light, displayID: screen.id,
             adjust: { value, path in
                 deck.adjust(value, path, screen)
-            })
+            }, adjustNits: { level in deck.adjustNits(level, screen) },
+            changePreset: { deck.changePreset(screen, index: $0) })
+    }
+}
+
+private struct QuickMixer: View {
+    @ObservedObject var mixer: AudioMixer
+    var body: some View {
+        if mixer.isActive {
+            Divider()
+            HStack {
+                Button {
+                    mixer.toggleMute()
+                } label: {
+                    Image(systemName: mixer.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                }.glassAction().help("Включить или выключить звук")
+                Slider(value: $mixer.volume, in: 0...1, step: 0.01).accessibilityLabel("Программная громкость")
+                Text("\(Int((mixer.volume*100).rounded())) %").monospacedDigit()
+            }
+        }
     }
 }

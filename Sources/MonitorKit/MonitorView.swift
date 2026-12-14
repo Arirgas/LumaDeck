@@ -1,5 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import ColorSync
 
 public struct MonitorView: View {
     private let displayID: CGDirectDisplayID
@@ -24,6 +25,17 @@ private struct MonitorPanel: View {
     @State private var file: EDID?
     @State private var fileError: String?
     @State private var revision = 0
+    @State private var extended = false
+    @State private var tv = false
+    @State private var sixAxis = false
+    @State private var refreshGeneration = 0
+    @State private var pollSeconds = 0
+    @State private var editing = false
+
+    private var selectedCodes: [VCP] {
+        guard extended else { return VCP.basic }
+        return VCP.basic + VCP.advanced + (tv ? VCP.tv : []) + (sixAxis ? VCP.sixAxis : [])
+    }
 
     private var builtIn: Bool { CGDisplayIsBuiltin(id) != 0 }
     private var screen: NSScreen? {
@@ -35,7 +47,12 @@ private struct MonitorPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             information
-            if !builtIn { controls }
+            if !builtIn {
+                controls
+                if let snapshot, snapshot.edid.validBase {
+                    advanced(snapshot)
+                }
+            }
             if let edid = snapshot?.edid { EDIDCard(edid: edid, fromFile: false) }
             GroupBox {
                 VStack(alignment: .leading, spacing: 8) {
@@ -53,7 +70,15 @@ private struct MonitorPanel: View {
             }
             if let file { EDIDCard(edid: file, fromFile: true) }
         }
-        .task { if !builtIn { await refresh() } }
+        .task(id: refreshGeneration) { if !builtIn { await refresh() } }
+        .task(id: pollSeconds) {
+            guard !builtIn, pollSeconds > 0 else { return }
+            while !Task.isCancelled && pollSeconds > 0 {
+                do { try await Task.sleep(nanoseconds: UInt64(pollSeconds) * 1_000_000_000) } catch { return }
+                guard !Task.isCancelled else { return }
+                if !busy && !editing && proposedInput == nil { await refresh() }
+            }
+        }
         .alert(
             "Переключить видеовход?",
             isPresented: Binding(
@@ -116,13 +141,13 @@ private struct MonitorPanel: View {
                     Text("DDC/CI").font(.callout).foregroundStyle(.secondary)
                     Spacer()
                     if busy { ProgressView().controlSize(.small) }
-                    Button("Обновить") { Task { await refresh() } }.disabled(busy)
+                    Button("Обновить") { refreshGeneration += 1 }.disabled(busy)
                 }
                 if let snapshot, !snapshot.readings.isEmpty {
                     Divider()
                     ForEach([VCP.brightness, .contrast, .volume], id: \.self) { code in
                         if let value = snapshot.readings[code] {
-                            MonitorSlider(code: code, reading: value) { change(code, value: $0) }
+                            MonitorSlider(code: code, reading: value, editing: $editing) { change(code, value: $0) }
                                 .id("\(revision)-\(code.rawValue)")
                                 .disabled(busy)
                         }
@@ -136,8 +161,8 @@ private struct MonitorPanel: View {
                         ).toggleStyle(.switch).disabled(busy)
                     }
                     if let input = snapshot.readings[.input] {
-                        let choices: [UInt16] =
-                            snapshot.inputs.isEmpty ? [1, 3, 0x0f, 0x10, 0x11, 0x12] : snapshot.inputs
+                        let choices = (snapshot.inputs.isEmpty ? VCP.standardInputs : snapshot.inputs)
+                            .filter { input.maximum == 0 || $0 <= input.maximum }
                         Divider()
                         LabeledContent(VCP.input.label) {
                             Menu(VCP.inputName(input.current)) {
@@ -166,6 +191,63 @@ private struct MonitorPanel: View {
         }
     }
 
+    private func advanced(_ current: MonitorSnapshot) -> some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("Дополнительные команды").font(.headline)
+                    Spacer()
+                    Picker("Опрос", selection: $pollSeconds) {
+                        Text("Вручную").tag(0)
+                        ForEach([5, 15, 30, 60], id: \.self) { Text("Каждые \($0) с").tag($0) }
+                    }.fixedSize()
+                }
+                if extended {
+                    HStack {
+                        Toggle("Команды ТВ", isOn: $tv)
+                            .onChange(of: tv) { _, _ in refreshGeneration += 1 }
+                        Toggle("Коррекция по шести цветам", isOn: $sixAxis)
+                            .onChange(of: sixAxis) { _, _ in refreshGeneration += 1 }
+                    }
+                    let extra = selectedCodes.dropFirst(VCP.basic.count).filter { current.readings[$0] != nil }
+                    if extra.isEmpty && !busy {
+                        Text("Монитор не подтвердил дополнительные команды.").foregroundStyle(.secondary)
+                    }
+                    ForEach(extra, id: \.self) { code in
+                        if let value = current.readings[code] {
+                            MonitorSlider(code: code, reading: value, editing: $editing) { change(code, value: $0) }
+                                .id("\(revision)-\(code.rawValue)")
+                                .help("\(code.hex) · \(value.current) / \(value.maximum)")
+                        }
+                    }
+                    if let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() {
+                        Divider()
+                        CustomDDC(
+                            displayKey: CFUUIDCreateString(nil, uuid) as String, readings: current.readings,
+                            revision: revision, editing: $editing, change: { change($0, value: $1) })
+                    }
+                    DisclosureGroup("Показания VCP") {
+                        ForEach(VCP.allCases, id: \.self) { code in
+                            if let value = current.readings[code] {
+                                LabeledContent(
+                                    "\(code.hex) · \(code.label)", value: "\(value.current) / \(value.maximum)")
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        "Проверить регулировку каналов RGB, резкость, насыщенность, оттенок и уровни чёрного. Опрос не меняет настройки монитора."
+                    )
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Button("Проверить и настроить…") {
+                        extended = true
+                        refreshGeneration += 1
+                    }
+                }
+            }.padding(9).disabled(busy)
+        }
+    }
+
     @MainActor private func refresh() async {
         guard !busy else { return }
         busy = true
@@ -173,14 +255,19 @@ private struct MonitorPanel: View {
         error = nil
         notice = nil
         do {
-            let result = try await MonitorControl.snapshot(for: id)
+            let result = try await MonitorControl.snapshot(for: id, codes: selectedCodes)
+            guard !Task.isCancelled else { return }
             snapshot = result
             if !result.edid.validBase {
+                pollSeconds = 0
                 error = DDCError.invalidEDID.localizedDescription
             } else if result.readings.isEmpty {
                 error = DDCError.noReply.localizedDescription
             }
+        } catch is CancellationError {
+            return
         } catch {
+            pollSeconds = 0
             snapshot = nil
             self.error = error.localizedDescription
         }
@@ -230,17 +317,19 @@ private struct MonitorPanel: View {
 private struct MonitorSlider: View {
     let code: VCP
     let reading: Reading
+    @Binding var editing: Bool
     let commit: (UInt16) -> Void
     @State private var draft: Double?
 
     var body: some View {
         let value = draft ?? Double(reading.current)
         HStack {
-            Text(code.label).frame(width: 125, alignment: .leading)
+            Text(code.label).frame(width: 138, alignment: .leading)
             Slider(
                 value: Binding(get: { value }, set: { draft = $0 }),
                 in: 0...Double(reading.maximum), step: 1
             ) { editing in
+                self.editing = editing
                 if !editing, let draft, UInt16(draft) != reading.current { commit(UInt16(draft)) }
             }.accessibilityLabel(code.label)
             Text(String(format: "%.0f %%", value * 100 / Double(reading.maximum)))

@@ -8,6 +8,7 @@
 // SPI disappears the bridge has no Apple Silicon channels.
 extern CFTypeRef IOAVServiceCreateWithService(CFAllocatorRef, io_service_t) __attribute__((weak_import));
 extern IOReturn IOAVServiceCopyEDID(CFTypeRef, CFDataRef *) __attribute__((weak_import));
+extern IOReturn IOAVServiceSetVirtualEDIDMode(CFTypeRef, uint32_t, CFDataRef) __attribute__((weak_import));
 extern IOReturn IOAVServiceReadI2C(CFTypeRef, uint32_t, uint32_t, void *, uint32_t) __attribute__((weak_import));
 extern IOReturn IOAVServiceWriteI2C(CFTypeRef, uint32_t, uint32_t, const void *, uint32_t) __attribute__((weak_import));
 #else
@@ -30,6 +31,28 @@ struct LDMChannel {
 
 LDMChannel *LDMNext(LDMChannel *channel) { return channel->next; }
 CFDataRef LDMEDID(LDMChannel *channel) { return channel->edid; }
+
+bool LDMHasVirtualEDID(void) {
+#if defined(__arm64__)
+    return IOAVServiceSetVirtualEDIDMode != NULL;
+#else
+    return false;
+#endif
+}
+
+int32_t LDMVirtualEDID(LDMChannel *channel, CFDataRef data) {
+#if defined(__arm64__)
+    if (LDMHasVirtualEDID() && channel->service) {
+        if (data && (CFDataGetLength(data) < 128 || CFDataGetLength(data) > 1024 ||
+                     CFDataGetLength(data) % 128 != 0)) return kIOReturnBadArgument;
+        return IOAVServiceSetVirtualEDIDMode(channel->service, data ? 1 : 0, data);
+    }
+#else
+    (void)channel;
+    (void)data;
+#endif
+    return kIOReturnUnsupported;
+}
 
 void LDMCloseChannels(LDMChannel *head) {
     while (head) {

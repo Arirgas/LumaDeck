@@ -13,6 +13,7 @@ struct LayoutView: View {
             HStack {
                 Text("Расположение экранов").font(.headline)
                 Spacer()
+                Button("Опознать") { deck.curtains.identify(screens) }
                 Button("Сбросить") { reload() }
                 Button("Применить") { deck.move(to: positions, main: primary) }
                     .glassAction(prominent: true).disabled(screens.count < 2)
@@ -89,6 +90,12 @@ struct LayoutView: View {
                 HStack {
                     Label(item.name, systemImage: item.icon).font(.headline)
                     Spacer()
+                    if item.active && item.mirroredBy == 0 {
+                        Button(deck.curtains.covered(item.id) ? "Вернуть изображение" : "Чёрный экран") {
+                            deck.curtains.flip(item)
+                        }
+                        .help("Щёлкните в любом месте чёрного экрана, чтобы восстановить изображение.")
+                    }
                     if !item.main && Changes.canEnable && !deck.studio.virtualDisplayIDs.contains(item.id)
                         && item.mirroredBy == 0
                     {

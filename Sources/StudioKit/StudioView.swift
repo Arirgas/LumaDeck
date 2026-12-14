@@ -4,190 +4,105 @@ import SwiftUI
 public struct StudioView: View {
     @ObservedObject private var controller: StudioController
     private let displayID: CGDirectDisplayID
-    private let onCreate: (Int, Int, Double, Bool) -> Void
-    @State private var width = "1920"
-    @State private var height = "1080"
-    @State private var refresh = "60"
-    @State private var retina = true
-    @State private var virtualError: String?
-    @State private var showFilters = false
+    private let onCreate: (VirtualConfiguration) -> Void
 
     public init(
         controller: StudioController, displayID: CGDirectDisplayID,
-        onCreate: @escaping (Int, Int, Double, Bool) -> Void
+        onCreate: @escaping (VirtualConfiguration) -> Void
     ) {
         self.onCreate = onCreate
         self.controller = controller
         self.displayID = displayID
     }
 
-    private var mode: VirtualMode? {
-        try? VirtualMode(width: width, height: height, refresh: refresh, retina: retina)
+    private var sameDisplay: Bool {
+        controller.captureKind == .display && controller.targetID == displayID
     }
 
-    private var sourceName: String {
-        let id = controller.sourceID ?? displayID
-        return controller.targets.first { $0.id == id }?.name ?? "Выбранный дисплей"
+    private var canRequestHDR: Bool {
+        if #available(macOS 15, *) {
+            return controller.targets.contains { $0.edr && (controller.targetID == 0 || controller.targetID == $0.id) }
+        }
+        return false
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            virtualSection
-            previewSection
-        }
-        .onAppear { controller.refreshScreens() }
-    }
-
-    private var virtualSection: some View {
-        GroupBox {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Label("Виртуальные экраны", systemImage: "display.2").font(.headline)
-                    Spacer()
-                    Menu("Шаблоны") {
-                        preset("HD", 1280, 720)
-                        preset("Full HD", 1920, 1080)
-                        preset("QHD", 2560, 1440)
-                        preset("4K UHD", 3840, 2160)
-                        Divider()
-                        preset("16∶10", 1440, 900)
-                        preset("21∶9", 3440, 1440)
-                        preset("Квадрат", 1080, 1080)
-                        preset("Вертикальный", 1080, 1920)
-                    }
-                    .fixedSize()
-                    .disabled(!controller.supportsVirtual)
-                }
-
-                if controller.supportsVirtual {
-                    HStack(alignment: .bottom, spacing: 10) {
-                        field("Ширина", $width)
-                        Button {
-                            swapDimensions()
-                        } label: {
-                            Image(systemName: "arrow.left.arrow.right")
+            if controller.isStreaming {
+                GroupBox {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Label("Активные показы", systemImage: "play.rectangle.on.rectangle")
+                                .font(.headline)
+                            Spacer()
+                            Button("Остановить все") { controller.stopPreview() }
                         }
-                        .buttonStyle(.borderless)
-                        .padding(.bottom, 4)
-                        .help("Поменять ширину и высоту местами")
-                        field("Высота", $height)
-                        field("Гц", $refresh)
-                        Toggle("HiDPI", isOn: $retina)
-                            .toggleStyle(.switch).controlSize(.small)
-                            .padding(.bottom, 3)
-                        Spacer(minLength: 0)
-                        Button(action: create) {
-                            Label("Создать", systemImage: "plus")
+                        ForEach(controller.sessions) { session in
+                            Divider()
+                            SessionRow(
+                                session: session,
+                                target:
+                                    controller.targets.first { $0.id == session.request.targetID }?.name,
+                                stop: { controller.stop(session.id) })
                         }
-                        .studioPrimary()
-                    }
-                    HStack(spacing: 5) {
-                        if let mode {
-                            Text(mode.pixelSize).monospacedDigit()
-                            Text("·")
-                        }
-                        Text("Экран отключится при выходе из LumaDeck.")
-                    }.font(.caption).foregroundStyle(.secondary)
-                    Text(
-                        "macOS может включить видеоповтор или переместить окна. Без подтверждения экран отключится через 15 секунд."
-                    )
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                } else {
-                    Text("В этой версии macOS создание виртуальных экранов недоступно.")
-                        .foregroundStyle(.secondary)
-                }
-                if let virtualError { issue(virtualError) }
-                ForEach(controller.panels) { item in
-                    Divider()
-                    HStack {
-                        Image(systemName: "display").foregroundStyle(.tint)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.name).fontWeight(.medium)
-                            Text(item.mode.description).font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button("Отключить") { controller.removeVirtualDisplay(item.id) }
-                    }
+                    }.padding(9)
                 }
             }
-            .padding(8)
+            VirtualEditor(controller: controller, onCreate: onCreate)
+            previewSection
+        }
+        .onAppear {
+            controller.refreshScreens()
+            if !canRequestHDR { controller.captureHDR = false }
+        }
+        .onChange(of: canRequestHDR) { _, available in
+            if !available { controller.captureHDR = false }
         }
     }
 
     private var previewSection: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 13) {
-                HStack {
-                    Label("Картинка в картинке", systemImage: "pip").font(.headline)
-                    Spacer()
-                    if controller.isStreaming {
-                        Label("Идёт показ", systemImage: "circle.fill")
-                            .font(.caption).foregroundStyle(.green)
-                    }
-                }
+                Label(controller.isStreaming ? "Новый показ" : "Картинка в картинке", systemImage: "pip")
+                    .font(.headline)
                 VStack(alignment: .leading, spacing: 12) {
-                    Picker("Источник", selection: $controller.chooseWindow) {
-                        Text(sourceName).lineLimit(1).tag(false)
-                        Text("Отдельное окно").tag(true)
+                    Picker("Источник", selection: $controller.captureKind) {
+                        ForEach(CaptureKind.allCases, id: \.self) { kind in
+                            Text(kind.rawValue).tag(kind)
+                        }
+                    }.pickerStyle(.segmented)
+                    if controller.captureKind == .display {
+                        Label(
+                            controller.targets.first { $0.id == displayID }?.name ?? "Выбранный дисплей",
+                            systemImage: "display"
+                        ).foregroundStyle(.secondary)
                     }
-                    .pickerStyle(.segmented)
-
                     HStack {
                         Picker("Вывод", selection: $controller.targetID) {
                             Text("Поверх окон").tag(CGDirectDisplayID(0))
                             ForEach(controller.targets) { target in
                                 Text("На весь экран · \(target.name)").tag(target.id)
+                                    .disabled(controller.occupied.contains(target.id))
                             }
                         }
                         Picker("Кадры в секунду", selection: $controller.fps) {
-                            ForEach([15, 24, 30, 60], id: \.self) { fps in
+                            ForEach([15, 24, 30, 48, 60, 90, 120], id: \.self) { fps in
                                 Text("\(fps) кадр/с").tag(fps)
                             }
-                        }
-                        .labelsHidden().frame(width: 108)
+                        }.labelsHidden().frame(width: 111)
                     }
+                    HStack(spacing: 16) {
+                        Toggle("Курсор", isOn: $controller.showCursor)
+                        Toggle("Отразить по горизонтали", isOn: $controller.effects.mirrored)
+                        Toggle("HDR", isOn: $controller.captureHDR)
+                            .disabled(!canRequestHDR)
+                            .help("Для HDR требуется Apple Silicon, macOS 15 и экран с запасом EDR.")
+                    }
+                    EffectsEditor(effects: $controller.effects, isFloating: controller.targetID == 0)
                 }
                 .disabled(controller.busy)
-
-                HStack(spacing: 16) {
-                    Toggle("Курсор", isOn: $controller.showCursor).disabled(controller.busy)
-                    Toggle("Отразить по горизонтали", isOn: $controller.effects.mirrored)
-                }
-
-                DisclosureGroup("Поворот, фильтры и 3D LUT", isExpanded: $showFilters) {
-                    VStack(spacing: 10) {
-                        Picker("Поворот", selection: $controller.effects.turn) {
-                            ForEach(VideoTurn.allCases, id: \.self) { turn in
-                                Text("\(turn.rawValue)°").tag(turn)
-                            }
-                        }.pickerStyle(.segmented)
-                        adjustment("Насыщенность", $controller.effects.saturation, 0...2)
-                        adjustment("Контраст", $controller.effects.contrast, 0.5...1.5)
-                        adjustment("Резкость", $controller.effects.sharpen, 0...1)
-                        HStack {
-                            Button("Открыть .cube…") { controller.importLUT() }
-                                .disabled(controller.readingLUT)
-                            if controller.readingLUT {
-                                ProgressView().controlSize(.small)
-                            } else if let lut = controller.effects.lut {
-                                Text(lut.name).lineLimit(1).truncationMode(.middle)
-                                Button {
-                                    controller.effects.lut = nil
-                                } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                }
-                                .buttonStyle(.plain)
-                                .help("Убрать 3D LUT")
-                            }
-                            Spacer(minLength: 0)
-                            Button("Сбросить") { controller.effects = VideoEffects() }
-                                .disabled(controller.readingLUT)
-                        }
-                    }
-                    .padding(.top, 8)
-                }
                 Divider()
-                if let error = controller.previewError { issue(error) }
+                if let error = controller.previewError { StudioIssue(message: error) }
                 if controller.permissionDenied {
                     Button("Настройки записи экрана…") {
                         if let url = URL(
@@ -202,81 +117,75 @@ public struct StudioView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer()
                     if controller.busy {
-                        if !controller.isStreaming { ProgressView().controlSize(.small) }
-                        Button(controller.isStreaming ? "Остановить" : "Отменить") { controller.stopPreview() }
+                        ProgressView().controlSize(.small)
+                        Button("Отменить") { controller.cancelPending() }
                     } else {
                         Button {
                             controller.start(displayID: displayID)
                         } label: {
-                            Label(controller.chooseWindow ? "Выбрать окно…" : "Начать показ", systemImage: "play.fill")
+                            Label(controller.captureKind.action, systemImage: "play.fill")
                         }
                         .studioPrimary()
-                        .disabled(!controller.chooseWindow && controller.targetID == displayID)
+                        .disabled(sameDisplay || controller.occupied.contains(controller.targetID))
                     }
                 }
-            }
-            .padding(8)
+            }.padding(9)
         }
     }
 
     private var hint: String {
-        if controller.targetID != 0 {
-            if !controller.chooseWindow && controller.targetID == (controller.sourceID ?? displayID) {
-                return "Для показа на весь экран выберите другой дисплей."
-            }
-            return "Для выхода нажмите Esc или дважды щёлкните по изображению."
-        }
-        return controller.chooseWindow
-            ? "Выберите окно в системном меню. Звук не передаётся."
-            : "Показ только на этом Mac. При первом запуске потребуется доступ к записи экрана."
-    }
-
-    private func field(_ label: String, _ text: Binding<String>) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(.caption).foregroundStyle(.secondary)
-            TextField(label, text: text).textFieldStyle(.roundedBorder)
-                .monospacedDigit().frame(minWidth: 56, idealWidth: 70, maxWidth: 80)
-        }
-    }
-
-    private func preset(_ title: String, _ w: Int, _ h: Int) -> some View {
-        Button("\(title) · \(String(w)) × \(String(h))") {
-            width = String(w)
-            height = String(h)
-            virtualError = nil
-        }
-    }
-
-    private func swapDimensions() {
-        let previous = width
-        width = height
-        height = previous
-    }
-
-    private func create() {
-        do {
-            let mode = try VirtualMode(width: width, height: height, refresh: refresh, retina: retina)
-            onCreate(mode.width, mode.height, mode.refresh, mode.retina)
-            virtualError = nil
-        } catch { virtualError = error.localizedDescription }
-    }
-
-    private func issue(_ message: String) -> some View {
-        Label(message, systemImage: "exclamationmark.triangle.fill")
-            .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func adjustment(_ name: String, _ value: Binding<Double>, _ range: ClosedRange<Double>) -> some View {
-        HStack {
-            Text(name).frame(width: 107, alignment: .leading)
-            Slider(value: value, in: range, step: 0.01).accessibilityLabel(name)
-            Text(value.wrappedValue.formatted(.percent.precision(.fractionLength(0))))
-                .monospacedDigit().foregroundStyle(.secondary).frame(width: 54, alignment: .trailing)
-        }
+        if sameDisplay { return "Для показа на весь экран выберите другой дисплей." }
+        if controller.targetID != 0 { return "Для выхода нажмите Esc или дважды щёлкните по изображению." }
+        return controller.captureKind == .display
+            ? "Показ только на этом Mac. При первом запуске потребуется доступ к записи экрана."
+            : "Выберите содержимое в системном меню. Звук не передаётся."
     }
 }
 
-private extension View {
+@MainActor
+private struct SessionRow: View {
+    @ObservedObject var session: CaptureSession
+    let target: String?
+    let stop: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 10) {
+                Circle().fill(session.frozen ? Color.orange : Color.green).frame(width: 7, height: 7)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("\(session.title) → \(target ?? "Поверх окон")")
+                        .fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                    Text(summary).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(session.frozen ? "Продолжить" : "Стоп-кадр") { session.toggleFreeze() }
+                Button("Показать") { session.window.makeKeyAndOrderFront(nil) }
+                Button("Остановить", action: stop)
+            }
+            if let error = session.freezeError { StudioIssue(message: error) }
+            if session.frozen {
+                Text("Кадр зафиксирован. Захват продолжается, при возобновлении вы увидите текущий кадр.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            EffectsEditor(effects: $session.effects, isFloating: session.request.targetID == 0, live: true)
+        }
+    }
+
+    private var summary: String {
+        "\(session.size.width) × \(session.size.height) · до \(session.request.fps) кадр/с"
+            + (session.request.hdr ? " · HDR" : " · SDR")
+    }
+}
+
+struct StudioIssue: View {
+    let message: String
+    var body: some View {
+        Label(message, systemImage: "exclamationmark.triangle.fill")
+            .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+extension View {
     @ViewBuilder func studioPrimary() -> some View {
         if #available(macOS 26, *) { buttonStyle(.glassProminent) } else { buttonStyle(.borderedProminent) }
     }

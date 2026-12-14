@@ -2,7 +2,7 @@ import Foundation
 
 enum DDCError: LocalizedError, Equatable {
     case offline, internalPanel, noChannel, ambiguous, invalidEDID, noReply, unsupported, badFrame, invalidValue,
-        unconfirmed
+        unconfirmed, unknownFeature
 
     var errorDescription: String? {
         switch self {
@@ -20,6 +20,7 @@ enum DDCError: LocalizedError, Equatable {
         case .badFrame: return "Не удалось проверить ответ монитора."
         case .invalidValue: return "Значение вне допустимого диапазона."
         case .unconfirmed: return "Монитор не подтвердил изменение. Обновите показания."
+        case .unknownFeature: return "Неизвестная или недоступная для записи команда VCP."
         }
     }
 }
@@ -30,6 +31,111 @@ enum VCP: UInt8, CaseIterable {
     case volume = 0x62
     case mute = 0x8d
     case input = 0x60
+    case redGain = 0x16
+    case greenGain = 0x18
+    case blueGain = 0x1a
+    case sharpness = 0x87
+    case saturation = 0x8a
+    case hue = 0x90
+    case redBlack = 0x6c
+    case greenBlack = 0x6e
+    case blueBlack = 0x70
+    case tvSharpness = 0x8c
+    case tvContrast = 0x8e
+    case tvBlack = 0x92
+    case redSaturation = 0x59
+    case yellowSaturation = 0x5a
+    case greenSaturation = 0x5b
+    case cyanSaturation = 0x5c
+    case blueSaturation = 0x5d
+    case magentaSaturation = 0x5e
+    case redHue = 0x9b
+    case yellowHue = 0x9c
+    case greenHue = 0x9d
+    case cyanHue = 0x9e
+    case blueHue = 0x9f
+    case magentaHue = 0xa0
+
+    static let basic: [Self] = [.brightness, .contrast, .volume, .mute, .input]
+    static let standardInputs: [UInt16] = [1, 2, 3, 4, 0x0f, 0x10, 0x11, 0x12]
+    static let advanced: [Self] = [
+        .redGain, .greenGain, .blueGain, .sharpness, .saturation, .hue, .redBlack, .greenBlack, .blueBlack,
+    ]
+    static let tv: [Self] = [.tvSharpness, .tvContrast, .tvBlack]
+    static let sixAxis: [Self] = [
+        .redSaturation, .yellowSaturation, .greenSaturation, .cyanSaturation, .blueSaturation, .magentaSaturation,
+        .redHue, .yellowHue, .greenHue, .cyanHue, .blueHue, .magentaHue,
+    ]
+    var continuous: Bool { self != .mute && self != .input }
+    var hex: String { String(format: "0x%02X", rawValue) }
+    var name: String { String(describing: self) }
+
+    static func resolve(_ input: String) throws -> Self {
+        let text = input.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.count == 4, text.hasPrefix("0x"),
+            let number = UInt8(text.dropFirst(2), radix: 16), let code = Self(rawValue: number)
+        {
+            return code
+        }
+        let normalized = text.filter { $0 != "-" && $0 != "_" }
+        if let code = allCases.first(where: { $0.name.lowercased() == normalized }) { return code }
+        let aliases: [String: Self] = [
+            "red": .redGain, "green": .greenGain, "blue": .blueGain,
+            "gainred": .redGain, "gaingreen": .greenGain, "gainblue": .blueGain,
+        ]
+        if let code = aliases[normalized] { return code }
+        throw DDCError.unknownFeature
+    }
+
+    func validatedTarget(_ value: UInt16, current: Reading, inputs: [UInt16] = []) throws -> UInt16 {
+        switch self {
+        case .input:
+            let allowed = inputs.isEmpty ? Self.standardInputs : inputs
+            guard (1...255).contains(current.current), (1...255).contains(value), allowed.contains(value),
+                current.maximum == 0 || value <= current.maximum
+            else { throw DDCError.invalidValue }
+        case .mute:
+            guard [1, 2].contains(current.current & 255), value == 1 || value == 2,
+                current.maximum == 0 || value <= current.maximum
+            else {
+                throw DDCError.invalidValue
+            }
+            // MCCS 2.2 stores screen blanking in the high byte.
+            return current.current & 0xff00 | value
+        default:
+            _ = try current.normalized()
+            guard value <= current.maximum else { throw DDCError.invalidValue }
+        }
+        return value
+    }
+
+    /// Always read on the same connection immediately before writing. A
+    /// successful transport result alone does not confirm the requested value.
+    func update(
+        read: () throws -> Reading, value: (Reading) throws -> UInt16,
+        inputs: () throws -> [UInt16], write: (UInt16) throws -> Void
+    ) throws -> Reading? {
+        let options: [UInt16] = self == .input ? (try? inputs()) ?? [] : []
+        let current = try read()
+        let desired = try value(current)
+        let target = try validatedTarget(desired, current: current, inputs: options)
+        if target == current.current { return current }
+        try write(target)
+        if self == .input { return nil }
+        guard let actual = try? read(), actual.current == target else { throw DDCError.unconfirmed }
+        return actual
+    }
+
+    func report(_ reading: Reading?, requested: UInt16? = nil) throws -> String {
+        var fields: [String: Any] = ["name": name, "code": hex, "confirmed": reading != nil]
+        if let reading {
+            fields["current"] = self == .mute ? reading.current & 0xff : reading.current
+            fields["maximum"] = reading.maximum
+        }
+        if let requested { fields["requested"] = requested }
+        let result = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])
+        return String(decoding: result, as: UTF8.self)
+    }
 
     var label: String {
         switch self {
@@ -38,6 +144,30 @@ enum VCP: UInt8, CaseIterable {
         case .volume: return "Громкость"
         case .mute: return "Без звука"
         case .input: return "Видеовход"
+        case .redGain: return "Усиление R"
+        case .greenGain: return "Усиление G"
+        case .blueGain: return "Усиление B"
+        case .sharpness: return "Резкость"
+        case .saturation: return "Насыщенность"
+        case .hue: return "Оттенок"
+        case .redBlack: return "Уровень чёрного R"
+        case .greenBlack: return "Уровень чёрного G"
+        case .blueBlack: return "Уровень чёрного B"
+        case .tvSharpness: return "ТВ · резкость"
+        case .tvContrast: return "ТВ · контраст"
+        case .tvBlack: return "ТВ · чёрный"
+        case .redSaturation: return "Насыщенность R"
+        case .yellowSaturation: return "Насыщенность Y"
+        case .greenSaturation: return "Насыщенность G"
+        case .cyanSaturation: return "Насыщенность C"
+        case .blueSaturation: return "Насыщенность B"
+        case .magentaSaturation: return "Насыщенность M"
+        case .redHue: return "Оттенок R"
+        case .yellowHue: return "Оттенок Y"
+        case .greenHue: return "Оттенок G"
+        case .cyanHue: return "Оттенок C"
+        case .blueHue: return "Оттенок B"
+        case .magentaHue: return "Оттенок M"
         }
     }
 
@@ -91,16 +221,17 @@ enum DDC {
         var frame = Array(reply.prefix(11))
         if frame[1] == 0 { frame[1] = 0x88 }
         guard frame[1] == 0x88, frame.reduce(UInt8(0x50), ^) == 0 else { throw DDCError.badFrame }
-        guard frame[3] == 0 else { throw DDCError.unsupported }
+        // All allow-listed features are set parameters, never momentary commands.
+        guard frame[3] == 0, frame[5] == 0 else { throw DDCError.unsupported }
         let max = UInt16(frame[6]) << 8 | UInt16(frame[7])
         let value = UInt16(frame[8]) << 8 | UInt16(frame[9])
         let reading = Reading(current: value, maximum: max)
         switch code {
-        case .brightness, .contrast, .volume: _ = try reading.normalized()
         case .mute:
             guard [1, 2].contains(value & 0xff) else { throw DDCError.unsupported }
         case .input:
             guard (1...255).contains(value) else { throw DDCError.unsupported }
+        default: _ = try reading.normalized()
         }
         return reading
     }

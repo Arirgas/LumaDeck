@@ -102,20 +102,26 @@ BOOL LDSetHDR(CGDirectDisplayID screen, BOOL active) {
     return YES;
 }
 
+// Use the same explicit ColorSync slot for reading and writing. A custom
+// profile with an unrelated ID (for example "1" on an HDMI HD/SD display)
+// can be a leftover from a different mode. It is not necessarily active.
+static NSString *LDDefaultSlot(NSDictionary *device) {
+    NSDictionary *factory = device[(__bridge NSString *)kColorSyncFactoryProfiles];
+    NSString *key = factory[(__bridge NSString *)kColorSyncDeviceDefaultProfileID];
+    if (!key && factory.count == 1) key = factory.allKeys.firstObject;
+    if (![key isKindOfClass:NSString.class] || !key.length || !factory[key]) return nil;
+    return key;
+}
 NSString *LDCustomICC(CGDirectDisplayID screen) {
     CFUUIDRef uuid = CGDisplayCreateUUIDFromDisplayID(screen);
     if (!uuid) return nil;
     NSDictionary *info = CFBridgingRelease(ColorSyncDeviceCopyDeviceInfo(kColorSyncDisplayDeviceClass, uuid));
     CFRelease(uuid);
-    NSDictionary *factory = info[(__bridge NSString *)kColorSyncFactoryProfiles];
+    NSString *key = LDDefaultSlot(info);
+    if (!key) return nil;
     NSDictionary *custom = info[(__bridge NSString *)kColorSyncCustomProfiles];
-    NSString *defaultID = (__bridge NSString *)kColorSyncDeviceDefaultProfileID;
-    NSString *key = factory[defaultID];
-    // ColorSync may omit its default key when only one factory profile
-    // exists. The remaining profile ID need not be a numeric string.
-    if (!key && factory.count == 1) key = factory.allKeys.firstObject;
-    id url = (key ? custom[key] : nil) ?: custom[defaultID];
-    return [url isKindOfClass:NSURL.class] ? [url path] : nil;
+    id url = custom[key];
+    return [url isKindOfClass:NSURL.class] && [url isFileURL] ? [url path] : nil;
 }
 NSString *LDICCName(NSURL *url) {
     ColorSyncProfileRef profile = ColorSyncProfileCreateWithURL((__bridge CFURLRef)url, NULL);
@@ -132,7 +138,10 @@ BOOL LDSetICC(CGDirectDisplayID screen, NSURL *url) {
     if (url && !LDICCName(url)) return NO;
     CFUUIDRef uuid = CGDisplayCreateUUIDFromDisplayID(screen);
     if (!uuid) return NO;
-    NSDictionary *info = @{(__bridge NSString *)kColorSyncDeviceDefaultProfileID: url ?: NSNull.null};
+    NSDictionary *device = CFBridgingRelease(ColorSyncDeviceCopyDeviceInfo(kColorSyncDisplayDeviceClass, uuid));
+    NSString *key = LDDefaultSlot(device);
+    if (!key) { CFRelease(uuid); return NO; }
+    NSDictionary *info = @{key: url ?: NSNull.null};
     BOOL success = ColorSyncDeviceSetCustomProfiles(kColorSyncDisplayDeviceClass, uuid, (__bridge CFDictionaryRef)info);
     CFRelease(uuid);
     return success;

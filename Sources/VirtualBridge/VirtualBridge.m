@@ -1,4 +1,6 @@
 #import "VirtualBridge.h"
+#import <objc/runtime.h>
+#import <IOKit/graphics/IOGraphicsTypes.h>
 
 // Resolve these private CoreGraphics classes only at runtime. The protocols
 // describe the ABI only. There is no link-time dependency on any SPI symbol.
@@ -12,6 +14,8 @@
 @end
 
 @protocol LDMode
+- (instancetype)initWithWidth:(uint32_t)width height:(uint32_t)height refreshRate:(double)rate
+             transferFunction:(uint32_t)function;
 - (instancetype)initWithWidth:(uint32_t)width height:(uint32_t)height refreshRate:(double)rate;
 @end
 
@@ -57,17 +61,33 @@ static void failure(NSError **error, NSString *message) {
                           @"setBluePrimary:", @"setWhitePoint:"]);
 }
 
++ (BOOL)canRequestHDR {
+    // Older versions use an object instead of a 32-bit transfer-function
+    // selector. Never send an integer to that variant of the SPI.
+    Class mode = NSClassFromString(@"CGVirtualDisplayMode");
+    Method method = class_getInstanceMethod(mode, @selector(initWithWidth:height:refreshRate:transferFunction:));
+    if (!method || method_getNumberOfArguments(method) != 6) return NO;
+    char type[16] = {0};
+    method_getArgumentType(method, 5, type, sizeof(type));
+    return strcmp(type, @encode(uint32_t)) == 0;
+}
+
 - (nullable instancetype)initWithName:(NSString *)name
                                 width:(uint32_t)width
                                height:(uint32_t)height
                               refresh:(double)refresh
                                retina:(BOOL)retina
+                                  hdr:(BOOL)hdr
                                serial:(uint32_t)serial
                                 error:(NSError **)error {
     self = [super init];
     if (!self) return nil;
     if (![LDVirtualPanel isSupported]) {
         failure(error, @"Эта версия macOS не поддерживает виртуальные экраны LumaDeck.");
+        return nil;
+    }
+    if (hdr && ![LDVirtualPanel canRequestHDR]) {
+        failure(error, @"Эта версия macOS не поддерживает запрос режима HDR.");
         return nil;
     }
     uint32_t scale = retina ? 2 : 1;
@@ -88,13 +108,17 @@ static void failure(NSError **error, NSString *message) {
         desc.maxPixelsWide = width * scale;
         desc.maxPixelsHigh = height * scale;
         desc.sizeInMillimeters = CGSizeMake(width * 25.4 / 110, height * 25.4 / 110);
-        desc.redPrimary = CGPointMake(0.64, 0.33);
-        desc.greenPrimary = CGPointMake(0.30, 0.60);
+        desc.redPrimary = hdr ? CGPointMake(0.68, 0.32) : CGPointMake(0.64, 0.33);
+        desc.greenPrimary = hdr ? CGPointMake(0.265, 0.69) : CGPointMake(0.30, 0.60);
         desc.bluePrimary = CGPointMake(0.15, 0.06);
         desc.whitePoint = CGPointMake(0.3127, 0.3290);
 
-        id<LDMode> mode = [(id<LDMode>)[NSClassFromString(@"CGVirtualDisplayMode") alloc]
-                           initWithWidth:width height:height refreshRate:refresh];
+        // This is a best-effort HDR10 request, not proof of HDR support.
+        // Confirm EDR through NSScreen before accepting the new display.
+        id<LDMode> candidate = (id<LDMode>)[NSClassFromString(@"CGVirtualDisplayMode") alloc];
+        id<LDMode> mode = hdr ? [candidate initWithWidth:width height:height refreshRate:refresh
+                                       transferFunction:kIODynamicRangeHDR10]
+                              : [candidate initWithWidth:width height:height refreshRate:refresh];
         id<LDSettings> settings = [NSClassFromString(@"CGVirtualDisplaySettings") new];
         if (!mode || !settings || !desc) {
             failure(error, @"Не удалось подготовить режим виртуального экрана.");

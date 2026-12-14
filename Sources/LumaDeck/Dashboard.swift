@@ -3,13 +3,14 @@ import DeckCore
 import StudioKit
 import LightKit
 import MonitorKit
+import DeviceKit
 
 struct Dashboard: View {
     @EnvironmentObject var deck: Deck
 
     var body: some View {
         HStack(spacing: 0) {
-            sidebar.frame(width: 212)
+            sidebar.frame(width: deck.preferences.largeControls == true ? 224 : 212)
                 .floatingPane(radius: 23)
                 .padding(.leading, 9).padding(.vertical, 9)
             VStack(spacing: 0) {
@@ -44,7 +45,9 @@ struct Dashboard: View {
                         .frame(maxWidth: .infinity)
                 }.id(deck.page)
             }
-        }.background(DeckBackground()).frame(minWidth: 854, minHeight: 628).disabled(deck.locked).tint(.lagoon)
+        }.controlSize(deck.preferences.largeControls == true ? .large : .regular).background(DeckBackground()).frame(
+            minWidth: 854, minHeight: 628
+        ).disabled(deck.locked).tint(.lagoon)
     }
 
     @ViewBuilder private var content: some View {
@@ -55,13 +58,22 @@ struct Dashboard: View {
         } else if deck.page == .layout {
             LayoutView()
         } else if deck.page == .studio {
-            StudioView(controller: deck.studio, displayID: deck.selected) { w, h, rate, retina in
-                deck.addVirtual(width: w, height: h, hz: rate, retina: retina)
+            StudioView(controller: deck.studio, displayID: deck.selected) { config in
+                deck.create(config)
             }
+        } else if deck.page == .automation {
+            AutomationView()
+        } else if deck.page == .remote {
+            RemoteView(displayID: deck.selected, screenName: deck.current?.name ?? "")
+        } else if deck.page == .sound {
+            SystemAudioView()
+            AudioMixerView(controller: deck.mixer)
         } else if let screen = deck.current {
             if deck.page == .monitor {
+                if !screen.builtin { LinkDetails(displayID: screen.id).id(screen.id) }
                 MonitorView(displayID: screen.id)
-                SystemAudioView()
+            } else if deck.page == .overrides {
+                OverridesView(displayID: screen.id)
             } else if screen.active && screen.mirroredBy == 0 {
                 switch deck.page {
                 case .modes: ModeView(screen: screen).id(screen.key)
@@ -84,7 +96,7 @@ struct Dashboard: View {
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Brand().padding(.leading, 4).padding(.bottom, 17)
+            Brand().padding(.leading, 4).padding(.bottom, 10)
             heading("Дисплеи")
             ScrollView {
                 VStack(spacing: 4) {
@@ -113,11 +125,14 @@ struct Dashboard: View {
                     }
                 }
             }.frame(height: min(96, CGFloat(deck.screens.count) * 54))
-            heading("Управление").padding(.top, 14)
-            ForEach([Page.overview, .modes, .light, .monitor]) { nav($0) }
-            heading("Инструменты").padding(.top, 15)
-            ForEach([Page.layout, .studio, .profiles]) { nav($0) }
-            Spacer(minLength: 8)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    heading("Управление").padding(.top, 6)
+                    ForEach([Page.overview, .modes, .light, .monitor, .sound, .remote]) { nav($0) }
+                    heading("Инструменты").padding(.top, 8)
+                    ForEach([Page.layout, .studio, .profiles, .overrides, .automation]) { nav($0) }
+                }
+            }.scrollIndicators(.automatic)
             Divider().padding(.bottom, 6)
             nav(.settings)
         }.padding(.horizontal, 12).padding(.top, 32).padding(.bottom, 13)
@@ -129,6 +144,10 @@ struct Dashboard: View {
     private func nav(_ page: Page) -> some View {
         let active = deck.page == page
         return Button {
+            if page == .remote, deck.current?.builtin == true {
+                let external = deck.available.filter { !$0.builtin && !deck.studio.virtualDisplayIDs.contains($0.id) }
+                if external.count == 1 { deck.selected = external[0].id }
+            }
             deck.page = page
         } label: {
             HStack(spacing: 10) {
@@ -137,7 +156,9 @@ struct Dashboard: View {
                 Spacer()
                 if page == .studio && deck.studio.isStreaming { Circle().fill(.red).frame(width: 7, height: 7) }
             }.foregroundStyle(active ? Color.white : Color.primary)
-                .padding(.horizontal, 10).frame(height: 33).contentShape(Rectangle())
+                .padding(.horizontal, 10).frame(height: deck.preferences.largeControls == true ? 40 : 28).contentShape(
+                    Rectangle()
+                )
                 .background(active ? Color.lagoon : .clear, in: Capsule())
         }.buttonStyle(.plain)
     }

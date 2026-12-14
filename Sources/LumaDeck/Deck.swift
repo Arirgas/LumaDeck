@@ -1,3 +1,5 @@
+import SwiftUI
+import DeviceKit
 import AppKit
 import Combine
 import DeckCore
@@ -9,6 +11,7 @@ enum Page: String, CaseIterable, Identifiable {
     case overview = "Обзор", modes = "Разрешение", light = "Свет и цвет"
     case monitor = "Монитор", layout = "Расстановка", studio = "Студия"
     case profiles = "Профили", settings = "Настройки"
+    case remote = "Пульт ТВ", overrides = "Параметры EDID", automation = "Автоматизация", sound = "Звук"
     var id: String { rawValue }
     var icon: String {
         switch self {
@@ -20,6 +23,10 @@ enum Page: String, CaseIterable, Identifiable {
         case .studio: return "pip"
         case .profiles: return "square.stack.3d.up"
         case .settings: return "gearshape"
+        case .remote: return "tv"
+        case .overrides: return "display.and.arrow.down"
+        case .automation: return "command"
+        case .sound: return "waveform"
         }
     }
 }
@@ -38,6 +45,21 @@ struct Preferences: Codable {
     var group: Set<String> = []
     var shortcuts = false
     var sync = false
+    var syncNits: Bool?
+    var protection: UUID?
+    var matchScale: Bool?
+    var extraGroups: [DisplayGroup]?
+    var rules: [SceneRule]?
+    var keyBindings: [String: KeyBinding]?
+    var hudStyle: String?
+    var hudLocation: String?
+    var followPointer: Bool?
+    var allowRemote: Bool?
+    var autoHideBuiltIn: Bool?
+    var followBuiltIn: Bool?
+    var largeControls: Bool?
+    var menuFeedback: Bool?
+    var profilePair: [String: ICCSwitch]?
     var onConnection: UUID? = nil
     var includeLayoutOnConnection: Bool? = nil
     var autoLight = false
@@ -68,6 +90,14 @@ struct Preferences: Codable {
     var registerKeys: () -> Void = {}
     var showPrompt: (Bool) -> Void = { _ in }
     var hud: (String, String, Double?) -> Void = { _, _, _ in }
+    let curtains = Curtains()
+    let mixer = AudioMixer()
+    let console = HTTPConsole()
+    private var followedLevel: Double?
+    private var followedKeys = Set<String>()
+    private var followingTimer: AnyCancellable?
+    private var stopped = false
+    private var handledConnection = false
     let light = LightController()
     let studio = StudioController()
     var current: Screen? { screens.first { $0.id == selected } ?? screens.first }
@@ -78,11 +108,22 @@ struct Preferences: Codable {
     private var pending: (commit: () throws -> Void, undo: () throws -> Void)?
     private var countdown: Timer?
     private var lastAutoTemp: Double?
+    @Published var history: [String] = []
+    private var lastHDR = [String: Int]()
+    private var lastEventScreens: [Screen] = []
+    private var protectionTask: Task<Void, Never>?
+    private var preventAutomaticUntil = Date.distantPast
+    private var autoVirtualQueue = [VirtualConfiguration]()
+    private var pendingAutoDisplay: VirtualConfiguration?
+    private var handledMinute: Int = -1
+    private var reacting = false
+    private var lastApp: String?
     private var lastSet = Set<String>()
 
     init() {
         let data = UserDefaults.standard.data(forKey: Self.prefsKey) ?? Data()
         preferences = (try? JSONDecoder().decode(Preferences.self, from: data)) ?? Preferences()
+        curtains.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &subscriptions)
         light.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &subscriptions)
         studio.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &subscriptions)
         refresh()
@@ -90,6 +131,14 @@ struct Preferences: Codable {
 
     func start() {
         loginStatus = SMAppService.mainApp.status
+        lastEventScreens = screens
+        for item in screens { lastHDR[item.key] = item.hdr }
+        autoVirtualQueue = studio.automaticDisplays
+        installRules()
+        startFollowing()
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)
+            .sink { [weak self] _ in self?.curtains.clear() }.store(in: &subscriptions)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in self?.nextVirtual() }
         let config = NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
         config
             .debounce(for: .milliseconds(500), scheduler: RunLoop.main)
@@ -122,9 +171,12 @@ struct Preferences: Codable {
         screens = next
         if !next.contains(where: { $0.id == selected }) { selected = next.first?.id ?? 0 }
         light.refresh()
+        if connectionEvent { handledConnection = false; curtains.clear(); processChange() }
         let connected = Set(available.map(\.key))
         defer { lastSet = connected }
-        guard connected != lastSet, connectionEvent, !locked else { return }
+        guard connected != lastSet, connectionEvent, !locked, !handledConnection, Date() >= preventAutomaticUntil else {
+            return
+        }
         if connected.count == available.count,
             let match = preferences.profiles.first(where: { $0.id == preferences.onConnection }),
             connected == Set(match.light.keys)
@@ -162,8 +214,9 @@ struct Preferences: Codable {
     }
 
     private func targets(_ screen: Screen) -> [Screen] {
-        let group = preferences.group
-        if preferences.sync && group.contains(screen.key) {
+        let named = activeGroup(screen)
+        let group = named?.members ?? preferences.group
+        if (named != nil || preferences.sync) && group.contains(screen.key) {
             let members = available.filter { group.contains($0.key) }
             guard Set(members.map(\.key)).count == members.count else {
                 message = "Не удалось синхронизировать экраны с одинаковыми идентификаторами."
@@ -175,7 +228,18 @@ struct Preferences: Codable {
     }
 
     func adjust(_ value: Double, _ path: WritableKeyPath<LightSettings, Double>, _ screen: Screen) {
-        for target in targets(screen) where target.isCurrent {
+        let members = targets(screen)
+        let syncNits = syncByNits(screen)
+        if path == \.brightness, syncNits, members.count > 1 {
+            light.setBrightness(min(1, max(0, value)), for: screen.id)
+            if let level = light.nits(screen.id) {
+                for target in members where target.id != screen.id && target.isCurrent {
+                    if !light.setNits(level, for: target.id) { light.setBrightness(value, for: target.id) }
+                }
+                return
+            }
+        }
+        for target in members where target.isCurrent {
             if path == \.brightness {
                 light.setBrightness(min(1, max(0, value)), for: target.id)
             } else {
@@ -214,6 +278,7 @@ struct Preferences: Codable {
         var state: [String: LightSettings] = [:]
         for screen in available { state[screen.key] = light.settings(screen.id) }
         preferences.profiles.insert(.init(name: name, map: map, light: state), at: 0)
+        registerKeys()
     }
 
     func applyLight(_ profile: SceneProfile) {
@@ -236,12 +301,31 @@ struct Preferences: Codable {
     func useMode(_ mode: Mode, screen: Screen) {
         guard !locked, mode != screen.current else { return }
         let item = Mapping(key: screen.key, mode: mode, origin: Position(screen.bounds.origin))
-        tryMap([item], arrange: false)
+        let group = activeGroup(screen)
+        if (group?.matchScale ?? preferences.matchScale) == true, targets(screen).count > 1 {
+            let peers = targets(screen).filter { $0.id != screen.id }
+            var plan = [item]
+            let reference = CGDisplayScreenSize(screen.id).width
+            if reference > 0 {
+                for peer in peers {
+                    let width = CGDisplayScreenSize(peer.id).width
+                    guard width > 0, let current = peer.current else { continue }
+                    let match = ModeMatching.similarSize(
+                        to: mode.size, widthMM: reference, current: current.size, peerWidthMM: width, among: peer.sizes)
+                    if let match, let newMode = peer.mode(for: match) {
+                        plan.append(Mapping(key: peer.key, mode: newMode, origin: Position(peer.bounds.origin)))
+                    }
+                }
+            }
+            tryMap(plan, arrange: false)
+        } else {
+            tryMap([item], arrange: false)
+        }
     }
 
     func apply(_ profile: SceneProfile) {
         guard !locked else { return }
-        if profile.map.sorted(by: { $0.key < $1.key }) == Mapping.snapshot(screens).sorted(by: { $0.key < $1.key }) {
+        if ModeMatching.sameLayout(profile.map, Mapping.snapshot(screens)) {
             applyLight(profile); return
         }
         tryMap(profile.map) { [weak self] in self?.applyLight(profile) }
@@ -294,7 +378,10 @@ struct Preferences: Codable {
 
     /// The OS can automatically mirror the physical panel even for a request
     /// for an extended desktop. Require confirmation in both workflows.
-    func addVirtual(width: Int, height: Int, hz: Double, retina: Bool, mirror: Screen? = nil) {
+    func addVirtual(
+        width: Int, height: Int, hz: Double, retina: Bool, mirror: Screen? = nil,
+        configuration: VirtualConfiguration? = nil
+    ) {
         guard !locked else { return }
         message = nil
         busy = true
@@ -305,7 +392,8 @@ struct Preferences: Codable {
             do {
                 let live = Screen.all()
                 if let mirror { _ = try DisplaySafety.checked(mirror, in: live) }
-                let virtual = try studio.createVirtualDisplay(width: width, height: height, refresh: hz, retina: retina)
+                let virtual = try studio.createVirtualDisplay(
+                    width: width, height: height, refresh: hz, retina: retina, configuration: configuration)
                 created = virtual
                 var source: Screen?
                 for _ in 0..<32 {
@@ -334,6 +422,7 @@ struct Preferences: Codable {
                 }
                 confirm {
                     guard source.isCurrent else { throw DisplayError("Виртуальный экран отключён.") }
+                    try self.studio.validateVirtualDisplay(virtual)
                     if let mirror, !mirror.isCurrent || CGDisplayMirrorsDisplay(mirror.id) != virtual {
                         throw DisplayError("Система не подтвердила видеоповтор.")
                     }
@@ -345,6 +434,7 @@ struct Preferences: Codable {
                 }
             } catch {
                 if let created { studio.removeVirtualDisplay(created) }
+                autoVirtualQueue.removeAll(); pendingAutoDisplay = nil
                 refresh()
                 message = error.localizedDescription
             }
@@ -464,6 +554,9 @@ struct Preferences: Codable {
         do {
             let current = try DisplaySafety.checked(screen, in: Screen.all())
             guard current.hdr != (enabled ? 1 : 0) else { return }
+            guard current.hdr >= 0, !light.hasTemporaryProfile(screen.id) else {
+                throw DisplayError("HDR недоступен. Если идёт примерка цветового профиля, завершите её.")
+            }
             try Changes.hdr(screen.id, enabled: enabled)
             confirm {
                 let latest = try DisplaySafety.checked(screen, in: Screen.all())
@@ -481,6 +574,9 @@ struct Preferences: Codable {
         guard !locked else { return }
         do {
             let current = try DisplaySafety.checked(screen, in: Screen.all())
+            guard !light.hasTemporaryProfile(screen.id) else {
+                throw DisplayError("Сначала завершите примерку цветового профиля в разделе коррекции цвета.")
+            }
             let previous = current.customICC.map { URL(fileURLWithPath: $0) }
             guard previous?.path != url?.path else { return }
             try previewColor(current) {
@@ -495,6 +591,7 @@ struct Preferences: Codable {
     }
 
     private func confirm(_ keep: @escaping () throws -> Void, undo: @escaping () throws -> Void) {
+        curtains.clear()
         pending = (keep, undo)
         remaining = 15
         let end = Date().addingTimeInterval(15)
@@ -526,12 +623,240 @@ struct Preferences: Codable {
                 }
             }
         }
+        if !stopped && !keep && preferences.protection != nil {
+            preferences.protection = nil
+            logEvent("Закрепление снято после отмены настроек.")
+        }
+        preventAutomaticUntil = Date().addingTimeInterval(3)
         refresh()
+        if keep && !stopped {
+            for s in screens where s.hdr >= 0 && lastHDR[s.key] != s.hdr {
+                if let original = lastHDR[s.key], original >= 0 { offerColor(s) }
+                lastHDR[s.key] = s.hdr
+            }
+        }
+        if let item = pendingAutoDisplay {
+            pendingAutoDisplay = nil
+            if keep && studio.isConnected(item) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) { [weak self] in self?.nextVirtual() }
+            } else {
+                autoVirtualQueue.removeAll()
+            }
+        }
     }
 
     func stop() {
+        stopped = true
+        curtains.clear()
+        followingTimer?.cancel()
+        protectionTask?.cancel(); autoVirtualQueue.removeAll()
         finish(false)
+        mixer.stop()
+        console.stop()
         light.restoreAll()
         studio.stopAll()
+    }
+}
+
+extension Deck {
+    func flag(_ key: WritableKeyPath<Preferences, Bool?>) -> Binding<Bool> {
+        Binding(get: { self.preferences[keyPath: key] ?? false }, set: { self.preferences[keyPath: key] = $0 })
+    }
+
+    private func activeGroup(_ screen: Screen) -> DisplayGroup? {
+        preferences.extraGroups?.first { $0.enabled && $0.members.contains(screen.key) }
+    }
+    private func syncByNits(_ screen: Screen) -> Bool {
+        activeGroup(screen)?.syncNits ?? preferences.syncNits ?? false
+    }
+    func adjustNits(_ value: Double, _ screen: Screen) {
+        let members = targets(screen)
+        guard !members.isEmpty, screen.isCurrent, light.setNits(value, for: screen.id) else {
+            message = "Панель не приняла значение яркости в нитах."
+            return
+        }
+        let fraction = light.brightness(screen.id)
+        for peer in members where peer.id != screen.id && peer.isCurrent {
+            if !syncByNits(screen) || !light.setNits(value, for: peer.id) {
+                light.setBrightness(fraction, for: peer.id)
+            }
+        }
+    }
+
+    func create(_ configuration: VirtualConfiguration) {
+        guard !studio.isConnected(configuration) else { message = "Этот экран уже подключён."; return }
+        addVirtual(
+            width: configuration.width, height: configuration.height, hz: configuration.refresh,
+            retina: configuration.retina, configuration: configuration)
+    }
+    private func nextVirtual() {
+        guard !stopped, !autoVirtualQueue.isEmpty else { return }
+        guard !locked else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.nextVirtual() }
+            return
+        }
+        while !autoVirtualQueue.isEmpty {
+            let item = autoVirtualQueue.removeFirst()
+            guard !studio.isConnected(item), studio.automaticDisplays.contains(item) else { continue }
+            pendingAutoDisplay = item
+            create(item)
+            break
+        }
+    }
+
+    func logEvent(_ text: String) {
+        history.insert(Date().formatted(date: .omitted, time: .standard) + "   " + text, at: 0)
+        history = Array(history.prefix(50))
+    }
+
+    func removeReferences(to id: UUID) {
+        preferences.rules?.removeAll { $0.profile == id }
+        if preferences.protection == id { preferences.protection = nil }
+        preferences.keyBindings?[id.uuidString] = nil
+        registerKeys()
+    }
+
+    private func installRules() {
+        let center = NSWorkspace.shared.notificationCenter
+        center.publisher(for: NSWorkspace.didActivateApplicationNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] event in
+                guard let self, let app = event.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                    let bundle = app.bundleIdentifier
+                else { return }
+                let old = self.lastApp
+                self.lastApp = bundle
+                guard old != bundle, bundle != Bundle.main.bundleIdentifier else { return }
+                self.fire(.application, detail: bundle)
+            }.store(in: &subscriptions)
+        center.publisher(for: NSWorkspace.didWakeNotification).debounce(for: .seconds(2), scheduler: RunLoop.main)
+            .sink { [weak self] _ in self?.fire(.wake) }.store(in: &subscriptions)
+        Timer.publish(every: 15, on: .main, in: .common).autoconnect().sink { [weak self] date in
+            guard let self else { return }
+            let minute = Int(date.timeIntervalSince1970 / 60)
+            guard self.handledMinute != minute else { return }
+            self.handledMinute = minute
+            let time = Calendar.current.dateComponents([.hour, .minute], from: date)
+            self.fire(.clock, detail: String(format: "%02d:%02d", time.hour ?? 0, time.minute ?? 0))
+        }.store(in: &subscriptions)
+    }
+
+    private func fire(_ trigger: SceneRule.Trigger, detail: String = "") {
+        guard
+            let rule = preferences.rules?.first(where: {
+                $0.enabled && $0.trigger == trigger && ($0.detail.isEmpty || $0.detail == detail)
+            }),
+            let profile = preferences.profiles.first(where: { $0.id == rule.profile })
+        else { return }
+        guard !locked, !reacting, Date() >= preventAutomaticUntil else {
+            logEvent("Пропуск «\(profile.name)» во время смены режима.")
+            return
+        }
+        reacting = true
+        defer { reacting = false }
+        if rule.layout {
+            let keys = Set(profile.map.map(\.key))
+            guard keys == Set(screens.filter(\.inUse).map(\.key)), keys.count == profile.map.count else {
+                logEvent("Профиль «\(profile.name)» требует другой комплект экранов.")
+                return
+            }
+        }
+        if trigger == .connect || trigger == .disconnect { handledConnection = true }
+        logEvent(trigger.rawValue + " → " + profile.name)
+        if rule.layout { apply(profile) } else { applyLight(profile) }
+    }
+
+    private func offerColor(_ s: Screen) {
+        guard let pair = preferences.profilePair?[s.key], pair.enabled else { return }
+        let path = s.hdr == 1 ? pair.hdr : pair.sdr
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self, !self.locked, !self.stopped, s.isCurrent, !self.light.hasTemporaryProfile(s.id),
+                self.screens.first(where: { $0.key == s.key })?.hdr == s.hdr
+            else { return }
+            guard path.isEmpty || self.profiles.contains(where: { $0.id == path }) else {
+                self.logEvent("Профиль ICC недоступен."); return
+            }
+            self.logEvent("Смена ICC на экране «\(s.name)»")
+            self.changeICC(s, url: path.isEmpty ? nil : URL(fileURLWithPath: path))
+        }
+    }
+    func startFollowing() {
+        followingTimer = nil
+        followedLevel = nil
+        guard preferences.followBuiltIn == true else { return }
+        followingTimer = Timer.publish(every: 1.0, tolerance: 0.25, on: .main, in: .common).autoconnect().sink {
+            [weak self] _ in
+            guard let self, !self.locked, let source = self.available.first(where: { $0.builtin }), source.isCurrent
+            else { return }
+            let peers = self.targets(source).filter { $0.id != source.id && $0.isCurrent }
+            guard !peers.isEmpty else { self.followedLevel = nil; return }
+            self.light.refresh()
+            guard self.light.hasHardware(source.id) else { return }
+            let level = self.light.brightness(source.id), keys = Set(peers.map(\.key))
+            guard keys != self.followedKeys || abs(level - (self.followedLevel ?? -1)) > 0.004 else { return }
+            self.followedLevel = level
+            self.followedKeys = keys
+            let nits = self.syncByNits(source) ? self.light.nits(source.id) : nil
+            for peer in peers {
+                if let nits, self.light.setNits(nits, for: peer.id) { continue }
+                self.light.setBrightness(max(0.01, level), for: peer.id)
+            }
+        }
+    }
+
+    private func processChange() {
+        let before = lastEventScreens.filter(\.inUse), after = screens.filter(\.inUse)
+        let oldKeys = Set(before.map(\.key)), newKeys = Set(after.map(\.key))
+        lastEventScreens = screens
+        for s in after {
+            guard !locked else { continue }
+            let previous = lastHDR.updateValue(s.hdr, forKey: s.key)
+            if let previous, previous >= 0, previous != s.hdr, s.hdr >= 0, Date() >= preventAutomaticUntil {
+                offerColor(s)
+            }
+        }
+        guard !locked, !reacting, Date() >= preventAutomaticUntil else { return }
+        if oldKeys != newKeys {
+            if !newKeys.subtracting(oldKeys).isEmpty {
+                fire(.connect)
+                if !locked, preferences.autoHideBuiltIn == true,
+                    let internalPanel = after.first(where: { $0.builtin && !$0.main }),
+                    after.contains(where: {
+                        !$0.builtin && $0.main && !studio.virtualDisplayIDs.contains($0.id) && !oldKeys.contains($0.key)
+                    })
+                {
+                    toggleConnection(internalPanel)
+                }
+            } else {
+                if preferences.autoHideBuiltIn == true,
+                    !after.contains(where: { !$0.builtin && !studio.virtualDisplayIDs.contains($0.id) }),
+                    let panel = screens.first(where: { $0.builtin && !$0.inUse })
+                {
+                    do { try setConnection(panel, enabled: true, preview: false) } catch {
+                        message = error.localizedDescription
+                    }
+                }
+                fire(.disconnect)
+            }
+        }
+        queueProtection()
+    }
+
+    func queueProtection() {
+        protectionTask?.cancel()
+        guard let id = preferences.protection else { return }
+        protectionTask = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 1_500_000_000) } catch { return }
+            guard let self, !self.locked, self.preferences.protection == id, Date() >= self.preventAutomaticUntil,
+                let p = self.preferences.profiles.first(where: { $0.id == id })
+            else { return }
+            let wanted = p.map.sorted { $0.key < $1.key }
+            let current = Mapping.snapshot(Screen.all()).sorted { $0.key < $1.key }
+            guard !wanted.isEmpty, current.map(\.key) == wanted.map(\.key), !ModeMatching.sameLayout(current, wanted),
+                Set(current.map(\.key)).count == current.count
+            else { return }
+            self.logEvent("Восстановление расстановки «\(p.name)»")
+            self.tryMap(wanted)
+        }
     }
 }

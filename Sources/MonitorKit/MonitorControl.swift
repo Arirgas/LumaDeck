@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import MonitorBridge
+import os
 
 struct MonitorSnapshot {
     var edid: EDID
@@ -18,34 +19,76 @@ public enum MonitorControl {
         try await withDisplay(displayID) { try $0.read(.brightness).normalized() }
     }
 
-    /// The value is normalized to 0...1 according to the monitor's own VCP maximum.
-    public static func setBrightness(_ level: Double, for displayID: CGDirectDisplayID) async throws {
-        try await withDisplay(displayID) { channel in
-            let current = try channel.read(.brightness)
-            let desired = try current.scale(level)
-            _ = try channel.apply(.brightness, value: desired, current: current)
+    /// Reads a named, allow-listed feature. The result is compact JSON in
+    /// the device's raw units, including its reported maximum.
+    public static func readVCP(_ name: String, for displayID: CGDirectDisplayID) async throws -> String {
+        let code = try VCP.resolve(name)
+        return try await withDisplay(displayID) { channel in
+            try code.report(channel.read(code))
         }
     }
 
-    static func snapshot(for id: CGDirectDisplayID) async throws -> MonitorSnapshot {
-        try await withDisplay(id) { channel in
-            var snapshot = MonitorSnapshot(edid: channel.edid)
-            guard channel.edid.validBase else { return snapshot }
-            for code in VCP.allCases {
-                snapshot.readings[code] = try? channel.read(code)
+    /// The only write path first obtains a valid Get VCP response on this
+    /// channel. An input switch can disconnect the Mac, so it remains unconfirmed.
+    public static func setVCP(_ name: String, value: UInt16, for displayID: CGDirectDisplayID) async throws -> String {
+        let code = try VCP.resolve(name)
+        return try await withDisplay(displayID) { channel in
+            let result = try channel.apply(code) { _ in value }
+            return try code.report(result, requested: value)
+        }
+    }
+
+    static func identification(for id: CGDirectDisplayID) async throws -> EDID {
+        try await withDisplay(id) { $0.edid }
+    }
+
+    static func virtualEDID(_ data: Data?, device: OverrideDevice, expected: [Data]) async throws {
+        try await withDisplay(device.id) { channel in
+            try device.requireCurrent()
+            guard expected.contains(channel.edid.data), channel.edid.validBase else {
+                throw OverrideError("Данные монитора изменились. Считайте EDID заново.")
             }
-            if snapshot.readings[.input] != nil {
-                snapshot.inputs = (try? channel.inputs()) ?? []
+            if let data { try EDIDEditor.validate(data, original: channel.edid.data) }
+            let result = LDMVirtualEDID(channel.pointer, data as CFData?)
+            guard result == 0 else {
+                throw OverrideError(String(format: "Драйвер отклонил подмену EDID (0x%08X).", result))
             }
-            return snapshot
+        }
+    }
+
+    /// The value is normalized to 0...1 according to the monitor's own VCP maximum.
+    public static func setBrightness(_ level: Double, for displayID: CGDirectDisplayID) async throws {
+        try await withDisplay(displayID) { channel in
+            _ = try channel.apply(.brightness) { try $0.scale(level) }
+        }
+    }
+
+    static func snapshot(for id: CGDirectDisplayID, codes: [VCP] = VCP.basic) async throws -> MonitorSnapshot {
+        // A probe may include many slow features. Stop between queries when
+        // SwiftUI removes the panel, including work enqueued on the DDC queue.
+        let cancelled = OSAllocatedUnfairLock(initialState: false)
+        return try await withTaskCancellationHandler {
+            try await withDisplay(id) { channel in
+                var snapshot = MonitorSnapshot(edid: channel.edid)
+                guard channel.edid.validBase else { return snapshot }
+                for code in codes {
+                    if cancelled.withLock({ $0 }) { throw CancellationError() }
+                    snapshot.readings[code] = try? channel.read(code)
+                }
+                if snapshot.readings[.input] != nil, !cancelled.withLock({ $0 }) {
+                    snapshot.inputs = (try? channel.inputs()) ?? []
+                }
+                return snapshot
+            }
+        } onCancel: {
+            cancelled.withLock { $0 = true }
         }
     }
 
     static func set(_ code: VCP, value: UInt16, for id: CGDirectDisplayID, edid: EDID) async throws -> Reading? {
         try await withDisplay(id) { channel in
             guard channel.edid.data.prefix(128) == edid.data.prefix(128) else { throw DDCError.offline }
-            let current = try channel.read(code)
-            return try channel.apply(code, value: value, current: current)
+            return try channel.apply(code) { _ in value }
         }
     }
 
@@ -114,26 +157,10 @@ private struct Channel {
         throw DDCError.noReply
     }
 
-    func apply(_ code: VCP, value: UInt16, current: Reading) throws -> Reading? {
-        let target: UInt16
-        switch code {
-        case .brightness, .contrast, .volume:
-            guard value <= current.maximum else { throw DDCError.invalidValue }
-            target = value
-        case .input:
-            guard (1...255).contains(value) else { throw DDCError.invalidValue }
-            target = value
-        case .mute:
-            guard [1, 2].contains(value) else { throw DDCError.invalidValue }
-            // MCCS 2.2 uses the high byte for screen blanking.
-            target = current.current & 0xff00 | value
+    func apply(_ code: VCP, value: (Reading) throws -> UInt16) throws -> Reading? {
+        try code.update(read: { try read(code) }, value: value, inputs: inputs) { target in
+            _ = try exchange(DDC.write(code, target), capacity: 0)
         }
-        if target == current.current { return current }
-        _ = try exchange(DDC.write(code, target), capacity: 0)
-        // Switching inputs can remove the return path immediately.
-        if code == .input { return nil }
-        guard let actual = try? read(code), actual.current == target else { throw DDCError.unconfirmed }
-        return actual
     }
 
     func inputs() throws -> [UInt16] {

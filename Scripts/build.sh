@@ -1,32 +1,39 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-configuration="${CONFIGURATION:-release}"
-arch="${ARCH:-$(uname -m)}"
-output="$PWD/build/$configuration"
-app="$output/LumaDeck.app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-build_slice() {
-    swift build --product LumaDeck --configuration "$configuration" --arch "$1" >&2
-    swift build --show-bin-path --configuration "$configuration" --arch "$1"
-}
-case "$arch" in
-    universal)
-        apple="$(build_slice arm64)"
-        intel="$(build_slice x86_64)"
-        lipo -create "$apple/LumaDeck" "$intel/LumaDeck" -output "$app/Contents/MacOS/LumaDeck"
-        ;;
-    arm64|x86_64)
-        bin="$(build_slice "$arch")"
-        cp "$bin/LumaDeck" "$app/Contents/MacOS/LumaDeck"
-        ;;
-    *) echo "Use ARCH=arm64, x86_64 or universal" >&2; exit 1 ;;
-esac
+if [[ -z "${DEVELOPER_DIR:-}" && -d /Applications/Xcode.app/Contents/Developer ]]; then
+    export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+fi
+cfg="${CONFIGURATION:-release}"
+arch="${ARCH:-arm64}"
+if [[ "$arch" != arm64 && "$arch" != x86_64 ]]; then echo "Use a native ARCH of arm64 or x86_64." >&2; exit 1; fi
+out="$PWD/build/$cfg-$arch"
+scratch="${SCRATCH_PATH:-$PWD/.build}"
+mkdir -p "$out"
+stage="$(mktemp -d "$out/assembly.XXXXXX")"
+trap 'rm -rf "$stage"' EXIT
+app="$stage/LumaDeck.app"
+resources="$app/Contents/Resources"
+mkdir -p "$app/Contents/MacOS" "$resources"
+params=(--configuration "$cfg" --arch "$arch" --scratch-path "$scratch")
+# Recent SwiftPM drivers can report the deployment minimum as the linked SDK.
+# Supply the real SDK version so macOS can select its native Liquid Glass appearance.
+sdk="$(xcrun --sdk macosx --show-sdk-version)"
+swift build --product LumaDeck "${params[@]}" \
+  -Xlinker -platform_version -Xlinker macos -Xlinker 14.0 -Xlinker "$sdk"
+bin="$(swift build --show-bin-path "${params[@]}")"
+cp "$bin/LumaDeck" "$app/Contents/MacOS/LumaDeck"
 cp Resources/Info.plist "$app/Contents/"
-cp LICENSE "$app/Contents/Resources/"
-swift Scripts/icon.swift "$output/AppIcon.iconset"
-iconutil -c icns "$output/AppIcon.iconset" -o "$app/Contents/Resources/AppIcon.icns"
+cp LICENSE "$resources/"
+swift Scripts/icon.swift "$stage/AppIcon.iconset"
+iconutil -c icns "$stage/AppIcon.iconset" -o "$resources/AppIcon.icns"
+if [[ -d "$bin/Metadata.appintents" ]]; then
+    ditto "$bin/Metadata.appintents" "$resources/Metadata.appintents"
+fi
+if [[ -x Scripts/extras.sh ]]; then Scripts/extras.sh "$app" "$arch" "$scratch" "$cfg"; fi
 plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign "${SIGN_IDENTITY:--}" --options runtime "$app"
-codesign --verify --strict --verbose=2 "$app"
-echo "$app"
+Scripts/check-native.sh "$app" "$arch"
+if [[ -d "$out/LumaDeck.app" ]]; then mv "$out/LumaDeck.app" "$stage/previous.app"; fi
+mv "$app" "$out/LumaDeck.app"
+echo "$out/LumaDeck.app"

@@ -19,13 +19,40 @@ enum LumaDeck {
 }
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPopoverDelegate {
+    static weak var currentDeck: Deck?
     private let deck = Deck()
+    private var requestedPage: Page?
+    private var control: ControlPort?
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let url = urls.last, url.scheme?.lowercased() == "lumadeck", let name = url.host?.lowercased() else {
+            return
+        }
+        let page: Page
+        if name == "console" {
+            guard let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+                query.count == 1, query.first?.name == "command", let text = query.first?.value,
+                (try? HTTPCommand(line: text)) != nil
+            else { return }
+            // A URL may originate from a web page. Only prefill the command,
+            // never run it without an explicit user action in the console.
+            deck.console.line = text
+            page = .automation
+        } else if let match = Page.allCases.first(where: { String(describing: $0) == name }) {
+            page = match
+        } else {
+            return
+        }
+        if Self.currentDeck != nil { show(page) } else { requestedPage = page }
+    }
+
     private let panel = NSPopover()
     private var item: NSStatusItem!
     private var window: NSWindow?
     private var prompt: NSPanel?
     private var indicator: NSPanel?
     private var hideIndicator: Timer?
+    private var hideMenuLabel: Timer?
     private var shortcuts: [EventHotKeyRef] = []
     private var eventHandler: EventHandlerRef?
 
@@ -41,11 +68,16 @@ enum LumaDeck {
         panel.animates = false
         panel.contentViewController = NSHostingController(rootView: QuickPanel().environmentObject(deck))
         panel.delegate = self
+        Self.currentDeck = deck
+        control = ControlPort(deck)
+        if control == nil {
+            deck.logEvent("Канал управления занят. Закройте второй экземпляр LumaDeck и откройте приложение заново.")
+        }
         deck.start()
         registerKeys()
         let event = NSAppleEventManager.shared().currentAppleEvent
         let isLogin = event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
-        if !isLogin && !CommandLine.arguments.contains("--background") { show(.overview) }
+        if !isLogin && !CommandLine.arguments.contains("--background") { show(requestedPage ?? .overview) }
     }
 
     private func setupMenu() {
@@ -150,6 +182,8 @@ enum LumaDeck {
     func applicationWillTerminate(_ notification: Notification) {
         for key in shortcuts { UnregisterEventHotKey(key) }
         if let eventHandler { RemoveEventHandler(eventHandler) }
+        Self.currentDeck = nil
+        control = nil
         deck.stop()
     }
 
@@ -175,12 +209,12 @@ enum LumaDeck {
                     return noErr
                 }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &eventHandler)
         }
-        let keys = [kVK_ANSI_L, kVK_UpArrow, kVK_DownArrow, kVK_LeftArrow, kVK_RightArrow, kVK_ANSI_0]
-        for (idx, code) in keys.enumerated() {
+        for (idx, action) in deck.keyActions.enumerated() where action.binding.enabled {
+            let code = action.binding.code
             var token: EventHotKeyRef?
             let key = EventHotKeyID(signature: 0x4c554d41, id: UInt32(idx))
             let status = RegisterEventHotKey(
-                UInt32(code), UInt32(controlKey | optionKey), key,
+                UInt32(code), UInt32(action.binding.modifier), key,
                 GetApplicationEventTarget(), 0, &token)
             guard status == noErr, let token, eventHandler != nil else {
                 deck.message = "Не удалось назначить все сочетания. Проверьте конфликты с другими приложениями."
@@ -197,11 +231,50 @@ enum LumaDeck {
             return
         }
         if id == 5 {
+            deck.curtains.clear()
             deck.light.restoreAll()
             hud("arrow.counterclockwise", "Эффекты сброшены", nil)
             return
         }
+        if deck.preferences.followPointer == true { deck.selectPointerDisplay() }
+        if id == 6 { show(.remote); return }
+        if id == 8 { show(.profiles); return }
+        if id == 9 { show(.sound); return }
+        if id == 10 { show(.monitor); return }
+        if id == 11 {
+            if let night = deck.light.nightShift(), deck.light.setNightShift(!night) {
+                hud("moon.fill", night ? "Night Shift выключен" : "Night Shift включён", nil)
+            } else {
+                hud("moon", "Night Shift недоступен", nil)
+            }
+            return
+        }
+        if (12...14).contains(id) {
+            let ok = id == 12 ? deck.mixer.volumeUp() : id == 13 ? deck.mixer.volumeDown() : deck.mixer.toggleMute()
+            guard ok else { show(.sound); return }
+            let value = deck.mixer.isMuted ? 0 : deck.mixer.volume
+            hud(
+                deck.mixer.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                "Звук  \(Int((value*100).rounded())) %", value)
+            return
+        }
+        if id == 15, let s = deck.current { deck.curtains.flip(s); return }
+        if id >= KeyBinding.bases.count {
+            guard deck.keyActions.indices.contains(Int(id)),
+                let profile = deck.preferences.profiles.first(where: { $0.id == deck.keyActions[Int(id)].profile })
+            else { return }
+            deck.apply(profile)
+            return
+        }
         guard let screen = deck.current, screen.active else { return }
+        if id == 7 {
+            if screen.hdr >= 0 {
+                deck.changeHDR(screen, to: screen.hdr == 0)
+            } else {
+                hud("display", "HDR недоступен", nil)
+            }
+            return
+        }
         if id == 1 || id == 2 {
             deck.light.refresh()
             deck.adjust(deck.light.brightness(screen.id) + (id == 1 ? 0.05 : -0.05), \.brightness, screen)
@@ -224,7 +297,20 @@ enum LumaDeck {
         else { return }
         indicator?.orderOut(nil)
         hideIndicator?.invalidate()
-        let rect = NSRect(x: screen.frame.midX - 128, y: screen.visibleFrame.minY + 64, width: 256, height: 78)
+        if deck.preferences.menuFeedback == true {
+            hideMenuLabel?.invalidate()
+            item.button?.title = "  " + String(title.prefix(28))
+            hideMenuLabel = Timer.scheduledTimer(withTimeInterval: 1.8, repeats: false) { [weak self] _ in
+                Task { @MainActor in self?.item.button?.title = "" }
+            }
+        }
+        guard deck.preferences.hudStyle != "off" else { return }
+        let compact = deck.preferences.hudStyle == "compact"
+        let height: CGFloat = compact ? 46 : 78
+        var y = screen.visibleFrame.minY + 64
+        if deck.preferences.hudLocation == "top" { y = screen.visibleFrame.maxY - height - 32 }
+        if deck.preferences.hudLocation == "middle" { y = screen.visibleFrame.midY - height / 2 }
+        let rect = NSRect(x: screen.frame.midX - 128, y: y, width: 256, height: height)
         let win = NSPanel(
             contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         win.isOpaque = false
@@ -235,8 +321,8 @@ enum LumaDeck {
         win.contentView = NSHostingView(
             rootView: VStack(spacing: 10) {
                 Label(title, systemImage: icon).lineLimit(1).font(.headline)
-                if let value { ProgressView(value: value).tint(.lagoon) }
-            }.frame(width: 206).frame(width: 256, height: 78).floatingPane(radius: 24))
+                if let value, !compact { ProgressView(value: value).tint(.lagoon) }
+            }.frame(width: 206).frame(width: 256, height: height).floatingPane(radius: 24))
         win.orderFrontRegardless()
         indicator = win
         hideIndicator = Timer.scheduledTimer(withTimeInterval: 1.35, repeats: false) { [weak self] _ in

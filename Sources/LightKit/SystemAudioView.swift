@@ -268,7 +268,7 @@ public struct SystemAudioView: View {
                             .foregroundStyle(.secondary).frame(width: 50, alignment: .trailing)
                     }
                 } else if audio.current != 0 {
-                    Text("Этот выход не поддерживает регулировку громкости в macOS. Проверьте DDC или кнопки монитора.")
+                    Text("Этот выход не поддерживает регулировку громкости в macOS. Попробуйте программную громкость ниже или пульт телевизора.")
                         .font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }

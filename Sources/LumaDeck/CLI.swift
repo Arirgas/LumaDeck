@@ -2,20 +2,39 @@ import AppKit
 import DeckCore
 import LightKit
 import MonitorKit
+import DeviceKit
 
 enum CLI {
     private static let usage = """
         LumaDeck — управление дисплеями из Терминала
 
           LumaDeck list [--json]           Подключённые дисплеи и их ID
-          LumaDeck modes [ID]              Доступные режимы, * означает текущий
+          LumaDeck modes [ID] [--json]     Доступные режимы, * означает текущий
           LumaDeck brightness [ID]         Аппаратная яркость панели Apple
           LumaDeck brightness ID 0…100     Задать яркость панели (минимум 1 %)
           LumaDeck ddc [ID]                Яркость внешнего монитора по DDC/CI
           LumaDeck ddc ID 0…100            Задать яркость внешнего монитора
+          LumaDeck cec [ID]                Прочитать состояние HDMI-CEC без команд ТВ
+          LumaDeck link [ID]               Состояние DPCD, DSC и CEC
+          LumaDeck cec ID КОМАНДА          Команда ТВ по HDMI-CEC
+          LumaDeck vcp ID ИМЯ [ЗНАЧЕНИЕ]    Чтение или запись значения DDC
+          LumaDeck nits [ID]               Оценка яркости совместимой панели Apple
+          LumaDeck mcp                     Сервер MCP через стандартный ввод и вывод
+          LumaDeck ctl status              Состояние запущенного приложения
+          LumaDeck ctl state ID            Эффекты на экране
+          LumaDeck ctl profiles|virtuals    Список профилей или виртуальных экранов
+          LumaDeck ctl profile|virtual UUID Применить профиль или создать экран
+          LumaDeck ctl light ID 1…100       Яркость
+          LumaDeck ctl dim ID 0…90          Затемнение
+          LumaDeck ctl nits ID ЧИСЛО        Яркость в нитах
+          LumaDeck ctl temperature ID K     Температура 2500…9000 K
+          LumaDeck ctl mode ID РЕЖИМ        ID режима из modes ID --json
+          LumaDeck ctl preset ID НОМЕР      Системный пресет Apple
+          LumaDeck ctl hdr ID on|off        Аналогично для night, tone, ambient
+          LumaDeck ctl reset ID             Сброс эффектов на экране
           LumaDeck help                    Эта справка
 
-        Без ID команда читает главный дисплей. Для записи нужны ID и целый процент.
+        Без ID команда читает главный дисплей. Разрешение для изменений через ctl находится в разделе «Автоматизация».
         """
 
     @MainActor static func run(_ args: [String]) -> Int32 {
@@ -26,9 +45,58 @@ enum CLI {
             case "help" where params.isEmpty:
                 print(usage)
             case "list" where params.isEmpty || params == ["--json"]:
-                try list(Screen.all(), json: !params.isEmpty)
-            case "modes" where params.count <= 1:
+                print(try list(Screen.all(), json: !params.isEmpty))
+            case "ctl" where !params.isEmpty:
+                print(try ControlPort.request(params))
+            case "mcp" where params.isEmpty:
+                while let line = readLine() {
+                    let result = ToolProtocol.response(to: Data(line.utf8)) { arguments in
+                        switch arguments[0] {
+                        case "displays": return try list(Screen.all(), json: true)
+                        case "modes": return try modesJSON(target(arguments[1]))
+                        default: return try ControlPort.request(arguments)
+                        }
+                    }
+                    if let result { FileHandle.standardOutput.write(result + Data([10])) }
+                }
+            case "link" where params.count <= 1:
                 let screen = try target(params.first)
+                let report = try waitFor { try await CEC.link(screen.id) }
+                print(String(decoding: try JSONEncoder().encode(report), as: UTF8.self))
+            case "cec":
+                guard params.count <= 3 else { throw UsageError() }
+                let screen = try target(params.first)
+                var key: RemoteButton?
+                if params.count >= 2 {
+                    guard let button = RemoteButton(rawValue: params[1]) else { throw UsageError() }
+                    let confirm = button.confirm || button == .source
+                    guard confirm ? params.count == 3 && params[2] == "--confirm" : params.count == 2 else {
+                        throw DisplayError("Проверьте команду и добавьте --confirm только при смене питания или входа.")
+                    }
+                    key = button
+                }
+                print(try waitFor { try await CEC.send(key, to: screen.id) })
+            case "vcp":
+                guard (2...4).contains(params.count) else { throw UsageError() }
+                let screen = try target(params[0])
+                let name = params[1]
+                if params.count == 2 {
+                    print(try waitFor { try await MonitorControl.readVCP(name, for: screen.id) })
+                } else {
+                    guard let value = UInt16(params[2]), params.count == 4, params[3] == "--confirm" else {
+                        throw DisplayError("Для записи VCP введите целое число и добавьте --confirm.")
+                    }
+                    print(try waitFor { try await MonitorControl.setVCP(name, value: value, for: screen.id) })
+                }
+            case "nits" where params.count <= 1:
+                let screen = try target(params.first)
+                guard let level = LightController().nits(screen.id) else {
+                    throw DisplayError("Оценка яркости недоступна на этом дисплее.")
+                }
+                print(Int(level.rounded()))
+            case "modes" where params.count <= 1 || (params.count == 2 && params.last == "--json"):
+                let screen = try target(params.first == "--json" ? nil : params.first)
+                if params.last == "--json" { print(try modesJSON(screen)); break }
                 guard !screen.modes.isEmpty else { throw DisplayError("Нет доступных режимов.") }
                 for mode in screen.modes {
                     let marker = screen.current == mode ? "*" : " "
@@ -85,26 +153,46 @@ enum CLI {
         let maxHz: Int
         let rotation: Int
         let color: String
+        let hdr: Bool?
+        let edr: Double
+        let activePreset: String?
+        let presets: [Int: String]
+        let customICC: String?
+    }
+    private struct ModeEntry: Encodable {
+        let id: String
+        let active: Bool
+        let size: PixelSize
+        let refreshHz: Double
+    }
+    private static func modesJSON(_ screen: Screen) throws -> String {
+        let entries = screen.modes.map {
+            ModeEntry(id: $0.id, active: screen.current == $0, size: $0.size, refreshHz: $0.hz)
+        }
+        return String(decoding: try JSONEncoder().encode(entries), as: UTF8.self)
     }
 
-    private static func list(_ screens: [Screen], json: Bool) throws {
+    private static func list(_ screens: [Screen], json: Bool) throws -> String {
         if json {
             let records = screens.map { screen in
                 DisplayRecord(
                     id: screen.id, name: screen.name, main: screen.main, builtin: screen.builtin,
                     active: screen.active, mirroredBy: screen.mirroredBy == 0 ? nil : screen.mirroredBy,
                     size: screen.current?.size, refreshHz: screen.current.flatMap { $0.hz > 0 ? $0.hz : nil },
-                    maxHz: screen.maxHz, rotation: screen.rotation, color: screen.colorName)
+                    maxHz: screen.maxHz, rotation: screen.rotation, color: screen.colorName,
+                    hdr: screen.hdr >= 0 ? screen.hdr == 1 : nil, edr: screen.edr, activePreset: screen.activePreset,
+                    presets: screen.presets,
+                    customICC: screen.customICC.map { URL(fileURLWithPath: $0).lastPathComponent })
             }
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            print(String(decoding: try encoder.encode(records), as: UTF8.self))
+            return String(decoding: try encoder.encode(records), as: UTF8.self)
         } else {
-            for screen in screens {
+            return screens.map { screen in
                 let mode = screen.current.map { "\($0.size.detail) · \($0.frequency)" } ?? "—"
                 let role = screen.inUse ? screen.symbol : "Неактивен"
-                print("\(screen.id)\t\(screen.name) · \(role) · \(mode)")
-            }
+                return "\(screen.id)\t\(screen.name) · \(role) · \(mode)"
+            }.joined(separator: "\n")
         }
     }
 
@@ -126,23 +214,19 @@ enum CLI {
         return controller.brightness(id)
     }
 
-    @MainActor private static func ddc(_ screen: Screen, _ level: Double?) throws -> Double {
-        let id = screen.id
-        var result: Result<Double, Error>?
-        // The CLI runs before NSApplication.run(). Pump the main run loop only
-        // until the serialized I²C job finishes, without blocking its executor.
+    @MainActor private static func waitFor<T>(_ job: @escaping @MainActor () async throws -> T) throws -> T {
+        var result: Result<T, Error>?
         Task { @MainActor in
-            do {
-                guard CGDisplayIsOnline(id) != 0, Screen.key(for: id) == screen.key else {
-                    throw DisplayError("Дисплей отключён.")
-                }
-                if let level { try await MonitorControl.setBrightness(level, for: id) }
-                result = .success(try await MonitorControl.brightness(for: id))
-            } catch {
-                result = .failure(error)
-            }
+            do { result = .success(try await job()) } catch { result = .failure(error) }
         }
         while result == nil { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02)) }
         return try result!.get()
+    }
+    @MainActor private static func ddc(_ screen: Screen, _ level: Double?) throws -> Double {
+        try waitFor {
+            guard screen.isCurrent else { throw DisplayError("Дисплей отключён.") }
+            if let level { try await MonitorControl.setBrightness(level, for: screen.id) }
+            return try await MonitorControl.brightness(for: screen.id)
+        }
     }
 }

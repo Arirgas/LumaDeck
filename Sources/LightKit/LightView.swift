@@ -6,13 +6,20 @@ public struct LightView: View {
     private let id: CGDirectDisplayID
     private let adjust: ((Double, WritableKeyPath<LightSettings, Double>) -> Void)?
 
+    private let adjustNits: ((Double) -> Void)?
+    private let changePreset: ((Int) -> Void)?
+
     public init(
         controller: LightController, displayID: CGDirectDisplayID,
-        adjust: ((Double, WritableKeyPath<LightSettings, Double>) -> Void)? = nil
+        adjust: ((Double, WritableKeyPath<LightSettings, Double>) -> Void)? = nil,
+        adjustNits: ((Double) -> Void)? = nil,
+        changePreset: ((Int) -> Void)? = nil
     ) {
         self.controller = controller
         self.id = displayID
         self.adjust = adjust
+        self.adjustNits = adjustNits
+        self.changePreset = changePreset
     }
 
     private var settings: LightSettings { controller.settings(id) }
@@ -59,6 +66,8 @@ public struct LightView: View {
                 }
             }
 
+            NativeLightView(controller: controller, id: id, adjustNits: adjustNits, changePreset: changePreset)
+
             section("Баланс белого", symbol: "thermometer.medium") {
                 HStack(spacing: 8) {
                     preset("Вечер", kelvin: 3400, color: .orange)
@@ -85,6 +94,8 @@ public struct LightView: View {
                 .font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             }
+
+            DesktopGradeView(profiles: controller.desktopProfiles, controller: controller, id: id).id(id)
 
             HStack {
                 Button("Сбросить цвет") { controller.apply(settings.clearingColor(), for: id) }

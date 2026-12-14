@@ -133,7 +133,10 @@ struct ScreenHero: View {
                 HStack(spacing: 7) {
                     if let mode = screen.current {
                         CapsuleText(title: mode.size.label)
-                        if mode.size.isHiDPI { CapsuleText(title: "HiDPI") }
+                        if mode.size.isHiDPI {
+                            CapsuleText(title: "HiDPI")
+                            CapsuleText(title: mode.size.pixels + " пикс.")
+                        }
                         CapsuleText(title: mode.frequency)
                     }
                     if screen.edr > 1 { CapsuleText(title: screen.builtin ? "XDR" : "EDR") }
